@@ -38,6 +38,7 @@ import type {
 import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_VOICE,
+  DEPRECATED_MODEL_REMAP,
   GEMINI_VOICE_PRESETS,
   ZYNXOS_PORTAL_URL,
   type GeminiVoiceId,
@@ -219,12 +220,17 @@ export default function App() {
     }
   }, [isDark, themePreference]);
 
-  // Multi-Model Selection persisted in localStorage
+  // Multi-Model Selection persisted in localStorage (auto-migrates retired models)
   const [selectedModel, setSelectedModel] = useState<string>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_MODEL_KEY);
       if (saved && saved.trim()) {
-        return saved.trim();
+        const trimmed = saved.trim();
+        const migrated = DEPRECATED_MODEL_REMAP[trimmed] || trimmed;
+        if (migrated !== trimmed) {
+          localStorage.setItem(STORAGE_MODEL_KEY, migrated);
+        }
+        return migrated;
       }
     } catch {
       // ignore
@@ -702,6 +708,9 @@ export default function App() {
         }
       }
 
+      let safetyTimedOut = false;
+      let streamSafetyTimer: number | undefined;
+
       try {
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -851,6 +860,13 @@ export default function App() {
           }
         };
 
+        streamSafetyTimer = window.setTimeout(() => {
+          if (!finalAssistantText) {
+            safetyTimedOut = true;
+            controller.abort();
+          }
+        }, 25000);
+
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers,
@@ -952,6 +968,10 @@ export default function App() {
             };
 
             if (evt.type === 'delta' && evt.text) {
+              if (streamSafetyTimer) {
+                window.clearTimeout(streamSafetyTimer);
+                streamSafetyTimer = undefined;
+              }
               finalAssistantText += evt.text;
               setSessions((prev) =>
                 prev.map((s) =>
@@ -1038,11 +1058,30 @@ export default function App() {
           );
         }
       } catch (err: unknown) {
-        if (err instanceof DOMException && err.name === 'AbortError') {
+        if (err instanceof DOMException && err.name === 'AbortError' && !safetyTimedOut) {
+          if (!finalAssistantText) {
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === targetSessionId
+                  ? {
+                      ...s,
+                      messages: s.messages.map((m) =>
+                        m.id === assistantMsgId
+                          ? { ...m, content: 'Response stopped.' }
+                          : m
+                      ),
+                    }
+                  : s
+              )
+            );
+          }
           return;
         }
-        const rawErr =
-          err instanceof Error ? err.message : 'Unable to connect to Rabbit AI server.';
+        const rawErr = safetyTimedOut
+          ? 'The AI took too long to respond. Please tap Try Again or switch to Rabbit 3 Flash.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to connect to Rabbit AI server.';
         const sanitized = sanitizeClientErrorMessage(rawErr);
         const errorCode =
           err instanceof ChatStreamError && err.code === 'MODEL_NOT_FOUND'
@@ -1072,6 +1111,10 @@ export default function App() {
           )
         );
       } finally {
+        if (streamSafetyTimer) {
+          window.clearTimeout(streamSafetyTimer);
+          streamSafetyTimer = undefined;
+        }
         setIsStreaming(false);
         setCreatingImageMsgId(null);
         abortControllerRef.current = null;

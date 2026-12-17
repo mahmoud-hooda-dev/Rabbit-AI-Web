@@ -11,18 +11,24 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3-flash-preview';
 const FREE_TIER_FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
 ] as const;
+const DEPRECATED_MODEL_REMAP: Record<string, string> = {
+  'gemini-2.5-flash': 'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3-flash-preview',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+};
 const KNOWN_PRESET_MODELS = new Set<string>([
   ...FREE_TIER_FALLBACK_MODELS,
-  'gemini-3-pro-preview',
-  'gemini-2.5-pro',
+  'gemini-3.1-pro-preview',
   'gemini-4-neon',
   'gemini-4-carbon',
   'gemini-4-argon',
@@ -37,7 +43,10 @@ function getAIClient(overrideKey?: string) {
   }
   return new GoogleGenAI({
     apiKey,
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+      retryOptions: { attempts: 1 },
+    },
   });
 }
 
@@ -314,7 +323,10 @@ app.post('/api/chat', async (req, res) => {
     userLocation?: { latitude: number; longitude: number } | null;
   };
 
-  const selectedModel = (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
+  const rawRequestedModel =
+    (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
+  const selectedModel =
+    DEPRECATED_MODEL_REMAP[rawRequestedModel] || rawRequestedModel;
   const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
 
   const callKeylessPollinationsFallback = async (systemPromptText: string) => {
@@ -410,14 +422,18 @@ app.post('/api/chat', async (req, res) => {
           )
         : buildUserBlocks(lastMessage);
 
-      const stream = await ai.interactions.create({
-        model: targetModel,
-        input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
-        system_instruction: systemInstruction,
-        ...(enableSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
-        stream: true,
-        store: false,
-      });
+          const thinkingLevel =
+            targetModel === 'gemini-3.5-flash-lite' ? 'minimal' : 'low';
+
+          const stream = await ai.interactions.create({
+            model: targetModel,
+            input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
+            system_instruction: systemInstruction,
+            generation_config: { thinking_level: thinkingLevel },
+            ...(enableSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
+            stream: true,
+            store: false,
+          });
 
       for await (const event of stream) {
         if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
@@ -524,12 +540,31 @@ app.post('/api/chat', async (req, res) => {
       }
     };
 
+    const runWithTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
     const runSingleModelAttempt = async (targetModel: string, enableSearchTool: boolean) => {
+      const attemptTimeoutMs = enableSearchTool ? 3800 : 8500;
       const preferGenerateContent =
         targetModel.startsWith('gemini-2.0') || targetModel.startsWith('gemini-2.5');
       if (preferGenerateContent) {
         try {
-          await runViaGenerateContent(targetModel, enableSearchTool);
+          await runWithTimeout(
+            runViaGenerateContent(targetModel, enableSearchTool),
+            attemptTimeoutMs,
+            targetModel
+          );
         } catch (gcErr) {
           const parsedGcErr = parseCleanGeminiError(gcErr);
           if (
@@ -540,11 +575,19 @@ app.post('/api/chat', async (req, res) => {
           ) {
             throw gcErr;
           }
-          await runViaInteractions(targetModel, enableSearchTool);
+          await runWithTimeout(
+            runViaInteractions(targetModel, enableSearchTool),
+            attemptTimeoutMs,
+            targetModel
+          );
         }
       } else {
         try {
-          await runViaInteractions(targetModel, enableSearchTool);
+          await runWithTimeout(
+            runViaInteractions(targetModel, enableSearchTool),
+            attemptTimeoutMs,
+            targetModel
+          );
         } catch (ixErr) {
           const parsedIxErr = parseCleanGeminiError(ixErr);
           if (
@@ -555,10 +598,21 @@ app.post('/api/chat', async (req, res) => {
           ) {
             throw ixErr;
           }
-          await runViaGenerateContent(targetModel, enableSearchTool);
+          await runWithTimeout(
+            runViaGenerateContent(targetModel, enableSearchTool),
+            attemptTimeoutMs,
+            targetModel
+          );
         }
       }
     };
+
+    const lastUserText = (messages[messages.length - 1]?.content || '').trim();
+    const isCasualGreeting =
+      lastUserText.length <= 24 &&
+      /^(hi|hello|hey|yo|sup|hiya|good\s+(morning|afternoon|evening)|how\s+are\s+you|thanks|thank\s+you|ok|okay)[!?.]*$/i.test(
+        lastUserText
+      );
 
     const keyBucket = headerKey?.trim() || '__env__';
     const rawCandidateModels = isCustomUnlistedModel
@@ -579,7 +633,8 @@ app.post('/api/chat', async (req, res) => {
     for (const candidateModel of modelsToTry) {
       if (streamedChars > 0) break;
       const searchCooldownUntil = searchQuotaCooldownByKey.get(keyBucket) ?? 0;
-      const allowSearchThisTurn = Boolean(useSearch) && Date.now() >= searchCooldownUntil;
+      const allowSearchThisTurn =
+        Boolean(useSearch) && !isCasualGreeting && Date.now() >= searchCooldownUntil;
 
       try {
         try {
@@ -590,8 +645,11 @@ app.post('/api/chat', async (req, res) => {
             throw searchErr;
           }
           if (allowSearchThisTurn) {
-            if (parsed.code === 'RATE_LIMIT') {
-              searchQuotaCooldownByKey.set(keyBucket, Date.now() + 5 * 60 * 1000);
+            if (
+              parsed.code === 'RATE_LIMIT' ||
+              (searchErr instanceof Error && searchErr.message.includes('timed out'))
+            ) {
+              searchQuotaCooldownByKey.set(keyBucket, Date.now() + 10 * 60 * 1000);
             }
             await runSingleModelAttempt(candidateModel, false);
           } else {
@@ -626,11 +684,21 @@ app.post('/api/chat', async (req, res) => {
           continue;
         }
 
-        // General/502-like transient failure on a fallback model -> rotate to next free-tier model
+        // Timeout / transient failure on a fallback model -> rotate to next fast model
         if (!isCustomUnlistedModel) {
           continue;
         }
         throw modelErr;
+      }
+    }
+
+    if (streamedChars === 0) {
+      const keylessReply = await callKeylessPollinationsFallback(systemInstruction);
+      if (keylessReply) {
+        res.write(`data: ${JSON.stringify({ type: 'delta', text: keylessReply })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+        res.end();
+        return;
       }
     }
 

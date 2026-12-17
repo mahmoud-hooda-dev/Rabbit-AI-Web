@@ -1,18 +1,25 @@
 import { GoogleGenAI } from '@google/genai';
 
-const DEFAULT_MODEL = 'gemini-2.5-flash';
+const DEFAULT_MODEL = 'gemini-3-flash-preview';
 const FREE_TIER_FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
 ] as const;
 
+const DEPRECATED_MODEL_REMAP: Record<string, string> = {
+  'gemini-2.5-flash': 'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3-flash-preview',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+};
+
 const KNOWN_PRESET_MODELS = new Set<string>([
   ...FREE_TIER_FALLBACK_MODELS,
-  'gemini-3-pro-preview',
-  'gemini-2.5-pro',
+  'gemini-3.1-pro-preview',
   'gemini-4-neon',
   'gemini-4-carbon',
   'gemini-4-argon',
@@ -270,8 +277,10 @@ export async function POST(request: Request): Promise<Response> {
     });
   }
 
-  const selectedModel =
+  const rawRequestedModel =
     (typeof body.model === 'string' && body.model.trim()) || DEFAULT_MODEL;
+  const selectedModel =
+    DEPRECATED_MODEL_REMAP[rawRequestedModel] || rawRequestedModel;
   const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
   const useSearch = body.useSearch ?? true;
 
@@ -316,7 +325,10 @@ export async function POST(request: Request): Promise<Response> {
 
         const ai = new GoogleGenAI({
           apiKey,
-          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+          httpOptions: {
+            headers: { 'User-Agent': 'aistudio-build' },
+            retryOptions: { attempts: 1 },
+          },
         });
 
         const sourcesMap = new Map<string, { url: string; title?: string }>();
@@ -336,10 +348,14 @@ export async function POST(request: Request): Promise<Response> {
               )
             : buildUserBlocks(lastMessage);
 
+          const thinkingLevel =
+            targetModel === 'gemini-3.5-flash-lite' ? 'minimal' : 'low';
+
           const ixStream = await ai.interactions.create({
             model: targetModel,
             input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
             system_instruction: systemInstruction,
+            generation_config: { thinking_level: thinkingLevel },
             ...(enableSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
             stream: true,
             store: false,
@@ -434,14 +450,37 @@ export async function POST(request: Request): Promise<Response> {
           }
         };
 
+        const runWithTimeout = async <T,>(
+          promise: Promise<T>,
+          timeoutMs: number,
+          label: string
+        ): Promise<T> => {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            return await Promise.race([
+              promise,
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs);
+              }),
+            ]);
+          } finally {
+            if (timer) clearTimeout(timer);
+          }
+        };
+
         const runSingleModelAttempt = async (
           targetModel: string,
           enableSearchTool: boolean
         ) => {
+          const attemptTimeoutMs = enableSearchTool ? 3800 : 8500;
           const preferGenerateContent = targetModel.startsWith('gemini-2.5');
           if (preferGenerateContent) {
             try {
-              await runViaGenerateContent(targetModel, enableSearchTool);
+              await runWithTimeout(
+                runViaGenerateContent(targetModel, enableSearchTool),
+                attemptTimeoutMs,
+                targetModel
+              );
             } catch (gcErr) {
               const parsedGcErr = parseCleanGeminiError(gcErr);
               if (
@@ -452,11 +491,19 @@ export async function POST(request: Request): Promise<Response> {
               ) {
                 throw gcErr;
               }
-              await runViaInteractions(targetModel, enableSearchTool);
+              await runWithTimeout(
+                runViaInteractions(targetModel, enableSearchTool),
+                attemptTimeoutMs,
+                targetModel
+              );
             }
           } else {
             try {
-              await runViaInteractions(targetModel, enableSearchTool);
+              await runWithTimeout(
+                runViaInteractions(targetModel, enableSearchTool),
+                attemptTimeoutMs,
+                targetModel
+              );
             } catch (ixErr) {
               const parsedIxErr = parseCleanGeminiError(ixErr);
               if (
@@ -467,10 +514,21 @@ export async function POST(request: Request): Promise<Response> {
               ) {
                 throw ixErr;
               }
-              await runViaGenerateContent(targetModel, enableSearchTool);
+              await runWithTimeout(
+                runViaGenerateContent(targetModel, enableSearchTool),
+                attemptTimeoutMs,
+                targetModel
+              );
             }
           }
         };
+
+        const lastUserText = (messages[messages.length - 1]?.content || '').trim();
+        const isCasualGreeting =
+          lastUserText.length <= 24 &&
+          /^(hi|hello|hey|yo|sup|hiya|good\s+(morning|afternoon|evening)|how\s+are\s+you|thanks|thank\s+you|ok|okay)[!?.]*$/i.test(
+            lastUserText
+          );
 
         const candidateModels = isCustomUnlistedModel
           ? [selectedModel]
@@ -478,18 +536,21 @@ export async function POST(request: Request): Promise<Response> {
 
         let lastModelError: unknown = null;
         let failedModelName = selectedModel;
+        let searchDisabledForTurn = !useSearch || isCasualGreeting;
 
         for (const candidateModel of candidateModels) {
           if (streamedChars > 0) break;
+          const trySearch = !searchDisabledForTurn;
           try {
             try {
-              await runSingleModelAttempt(candidateModel, Boolean(useSearch));
+              await runSingleModelAttempt(candidateModel, trySearch);
             } catch (searchErr) {
               const parsed = parseCleanGeminiError(searchErr);
               if (parsed.code === 'AUTH' || streamedChars > 0) {
                 throw searchErr;
               }
-              if (useSearch) {
+              if (trySearch) {
+                searchDisabledForTurn = true;
                 await runSingleModelAttempt(candidateModel, false);
               } else {
                 throw searchErr;
@@ -514,6 +575,19 @@ export async function POST(request: Request): Promise<Response> {
               continue;
             }
             throw modelErr;
+          }
+        }
+
+        if (streamedChars === 0) {
+          const fallbackReply = await callKeylessPollinationsFallback(
+            messages,
+            systemInstruction
+          );
+          if (fallbackReply) {
+            sendEvent({ type: 'delta', text: fallbackReply });
+            sendEvent({ type: 'done' });
+            controller.close();
+            return;
           }
         }
 

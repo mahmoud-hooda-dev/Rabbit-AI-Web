@@ -1,15 +1,23 @@
 export const RABBIT_APP_VERSION = 'V1.0.0';
 export const ZYNXOS_PORTAL_URL = 'https://zynx-os-web.vercel.app/';
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
 
 export const FREE_TIER_CHAT_FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
   'gemini-4-hydrogen',
 ] as const;
+
+export const DEPRECATED_MODEL_REMAP: Record<string, string> = {
+  'gemini-2.5-flash': 'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3-flash-preview',
+  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
+  'gemini-2.5-pro': 'gemini-3.8-flash',
+  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+};
 
 export const OWNER_EMAILS = [
   'mahmouddodda2011mm@gmail.com',
@@ -31,35 +39,30 @@ export interface GeminiModelPreset {
 
 export const GEMINI_MODEL_PRESETS: GeminiModelPreset[] = [
   {
-    id: 'gemini-2.5-flash',
-    name: 'Rabbit 2.5 Flash',
-    description: 'Primary fast model with automatic free-tier fallback (Default)',
+    id: 'gemini-3-flash-preview',
+    name: 'Rabbit 3 Flash',
+    description: 'Instant sub-second everyday responses (Default)',
     isDefault: true,
-  },
-  {
-    id: 'gemini-2.5-flash-lite',
-    name: 'Rabbit 2.5 Flash-Lite',
-    description: 'Lightweight high-quota quick answers',
   },
   {
     id: 'gemini-3.5-flash-lite',
     name: 'Rabbit 3.5 Lite',
-    description: 'Ultra-fast everyday responses',
+    description: 'Ultra-fast lightweight replies',
   },
   {
-    id: 'gemini-3-flash-preview',
-    name: 'Rabbit 3 Flash',
-    description: 'Balanced speed & reasoning',
+    id: 'gemini-3.8-flash',
+    name: 'Rabbit 3.8 Flash',
+    description: 'Balanced depth & analytical reasoning',
   },
   {
-    id: 'gemini-3-pro-preview',
-    name: 'Rabbit 3 Pro',
-    description: 'Deep reasoning & complex coding',
+    id: 'gemini-4-hydrogen',
+    name: 'Rabbit 4 Hydrogen',
+    description: 'Next-gen Gemini 4 flash model',
   },
   {
-    id: 'gemini-2.5-pro',
-    name: 'Rabbit 2.5 Pro',
-    description: 'Advanced analytical tasks',
+    id: 'gemini-3.1-pro-preview',
+    name: 'Rabbit 3.1 Pro',
+    description: 'Deep reasoning & complex coding (Paid key)',
   },
 ];
 
