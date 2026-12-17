@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Check,
   Copy,
-  Download,
   ExternalLink,
   FileText,
   ImagePlus,
@@ -18,6 +17,7 @@ import {
   Newspaper,
   PanelLeftOpen,
   Plus,
+  RefreshCw,
   RotateCcw,
   Settings as SettingsIcon,
   SlidersHorizontal,
@@ -39,6 +39,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_VOICE,
   GEMINI_VOICE_PRESETS,
+  ZYNXOS_PORTAL_URL,
   type GeminiVoiceId,
   getModelDisplayName,
   isImageGenerationPrompt,
@@ -292,14 +293,16 @@ export default function App() {
 
   useEffect(() => {
     fetch('/api/health')
-      .then((r) => r.json())
-      .then((d: { hasServerKey?: boolean }) => {
-        if (typeof d.hasServerKey === 'boolean') {
-          setHasServerKey(d.hasServerKey);
+      .then(async (r) => {
+        if (!r.ok) {
+          setHasServerKey(false);
+          return;
         }
+        const d = (await r.json()) as { hasServerKey?: boolean };
+        setHasServerKey(Boolean(d.hasServerKey));
       })
       .catch(() => {
-        // ignore offline
+        setHasServerKey(false);
       });
   }, []);
 
@@ -792,6 +795,62 @@ export default function App() {
           return;
         }
 
+        const tryKeylessPollinationsClientFallback = async (): Promise<boolean> => {
+          try {
+            const pRes = await fetch('https://text.pollinations.ai/openai', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({
+                model: 'openai-fast',
+                messages: [
+                  {
+                    role: 'system',
+                    content:
+                      'You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.',
+                  },
+                  ...updatedMessages
+                    .filter((m) => !m.isError)
+                    .map((m) => ({
+                      role: m.role,
+                      content:
+                        (m.content || '').trim() ||
+                        (m.attachments?.length ? '[User shared an attachment]' : 'Hello'),
+                    })),
+                ],
+              }),
+            });
+
+            if (!pRes.ok) return false;
+            const pData = (await pRes.json()) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const text = pData.choices?.[0]?.message?.content?.trim();
+            if (!text) return false;
+
+            finalAssistantText = text;
+            setSessions((prev) =>
+              prev.map((s) =>
+                s.id === targetSessionId
+                  ? {
+                      ...s,
+                      updatedAt: Date.now(),
+                      messages: s.messages.map((m) =>
+                        m.id === assistantMsgId ? { ...m, content: finalAssistantText } : m
+                      ),
+                    }
+                  : s
+              )
+            );
+            return true;
+          } catch (fallbackErr) {
+            if (fallbackErr instanceof DOMException && fallbackErr.name === 'AbortError') {
+              throw fallbackErr;
+            }
+            return false;
+          }
+        };
+
         const res = await fetch('/api/chat', {
           method: 'POST',
           headers,
@@ -821,13 +880,44 @@ export default function App() {
             code?: string;
             model?: string;
           };
+
+          const isEndpointMissing404 =
+            res.status === 404 && errPayload.code !== 'MODEL_NOT_FOUND';
+
+          if (isEndpointMissing404 || errPayload.code === 'AUTH') {
+            const recovered = await tryKeylessPollinationsClientFallback();
+            if (recovered) {
+              if (authUser) {
+                const completedSession: ChatSession = {
+                  id: targetSessionId,
+                  title: nextTitle,
+                  createdAt: activeSession.createdAt,
+                  updatedAt: Date.now(),
+                  messages: [
+                    ...updatedMessages,
+                    { ...assistantPlaceholder, content: finalAssistantText },
+                  ],
+                };
+                syncChatSessionToFirestore(authUser.uid, completedSession).catch((err) =>
+                  console.warn('Firestore chat sync skipped:', err)
+                );
+              }
+              return;
+            }
+          }
+
+          if (isEndpointMissing404) {
+            throw new ChatStreamError(
+              'Chat API endpoint is unavailable on this deployment right now. Please try again in a moment.',
+              'GENERAL',
+              selectedModel
+            );
+          }
+
           const sanitized = sanitizeClientErrorMessage(
             errPayload.error || `Request failed (${res.status})`
           );
-          const isNotFound =
-            res.status === 404 ||
-            errPayload.code === 'MODEL_NOT_FOUND' ||
-            sanitized.isNotFound;
+          const isNotFound = errPayload.code === 'MODEL_NOT_FOUND';
           throw new ChatStreamError(
             sanitized.message,
             isNotFound ? 'MODEL_NOT_FOUND' : 'GENERAL',
@@ -894,8 +984,7 @@ export default function App() {
               const sanitized = sanitizeClientErrorMessage(
                 evt.message || 'Unable to complete your request.'
               );
-              const isNotFound =
-                evt.code === 'MODEL_NOT_FOUND' || sanitized.isNotFound;
+              const isNotFound = evt.code === 'MODEL_NOT_FOUND';
               throw new ChatStreamError(
                 sanitized.message,
                 isNotFound ? 'MODEL_NOT_FOUND' : 'GENERAL',
@@ -958,9 +1047,7 @@ export default function App() {
         const errorCode =
           err instanceof ChatStreamError && err.code === 'MODEL_NOT_FOUND'
             ? 'MODEL_NOT_FOUND'
-            : sanitized.isNotFound
-              ? 'MODEL_NOT_FOUND'
-              : 'GENERAL';
+            : 'GENERAL';
         const failedModel =
           err instanceof ChatStreamError ? err.failedModel : selectedModel;
 
@@ -1761,9 +1848,10 @@ export default function App() {
       </div>
 
       <div className="space-y-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
-        <button
-          type="button"
-          onClick={() => setPortalOpen(true)}
+        <a
+          href={ZYNXOS_PORTAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           className="spring-tap w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-0.5 hover:bg-white/75 dark:hover:bg-white/[0.10]"
         >
           <span className="flex items-center gap-2 min-w-0">
@@ -1780,7 +1868,7 @@ export default function App() {
             </span>
           </span>
           <ExternalLink className="w-3 h-3 shrink-0 text-neutral-400" />
-        </button>
+        </a>
 
         <button
           type="button"
@@ -1793,14 +1881,15 @@ export default function App() {
           </span>
           <span className="text-[10px] text-neutral-400">Android App</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setPortalOpen(true)}
+        <a
+          href={ZYNXOS_PORTAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           className="spring-tap w-full min-h-[34px] px-2.5 rounded-xl text-xs flex items-center gap-2 text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10"
         >
           <Newspaper className="w-3.5 h-3.5" />
           <span className="truncate">Rabbit AI News &amp; APK Portal</span>
-        </button>
+        </a>
         <div className="flex items-center justify-between px-2.5 py-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
           <span>ZynxOS 3 · V1.0.0</span>
           <button
@@ -1940,6 +2029,16 @@ export default function App() {
                     Chat
                   </button>
                 )}
+                <a
+                  href={ZYNXOS_PORTAL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Check for Updates"
+                  aria-label="Check for Updates"
+                  className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </a>
                 <button
                   type="button"
                   onClick={handleNewChat}
@@ -1952,16 +2051,15 @@ export default function App() {
               </div>
             ) : (
               <>
-                {!pwaInstall.isInstalled && pwaInstall.isInstallable && (
-                  <button
-                    type="button"
-                    onClick={() => void pwaInstall.install()}
-                    className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Install App</span>
-                  </button>
-                )}
+                <a
+                  href={ZYNXOS_PORTAL_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Check for Updates</span>
+                </a>
 
                 {/* Tab Switcher: Chat / About App */}
                 <div className="flex items-center p-0.5 rounded-xl liquid-glass">

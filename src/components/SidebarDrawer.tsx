@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { AuthUserProfile, ChatSession } from '../types';
+import { ZYNXOS_PORTAL_URL } from '../models';
 import { BrandPerspectiveHeader } from './RabbitLogo';
 
 interface SidebarDrawerProps {
@@ -232,10 +233,11 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       {/* Bottom Links */}
       <div className="p-2.5 space-y-0.5 border-t border-black/[0.06] dark:border-white/[0.07]">
         {/* Compact Liquid Glass Android App Advertisement Card */}
-        <button
-          type="button"
+        <a
+          href={ZYNXOS_PORTAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           onClick={() => {
-            onOpenPortal();
             if (isMobileDrawer) onClose();
           }}
           className="spring-tap w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-1 hover:bg-white/75 dark:hover:bg-white/[0.10] group"
@@ -254,7 +256,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             </div>
           </div>
           <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors" />
-        </button>
+        </a>
 
         <button
           type="button"
@@ -273,17 +275,18 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           </span>
         </button>
 
-        <button
-          type="button"
+        <a
+          href={ZYNXOS_PORTAL_URL}
+          target="_blank"
+          rel="noopener noreferrer"
           onClick={() => {
-            onOpenPortal();
             if (isMobileDrawer) onClose();
           }}
           className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
         >
           <Newspaper className="w-3.5 h-3.5 shrink-0" />
           <span className="truncate">Rabbit AI News &amp; APK Portal</span>
-        </button>
+        </a>
 
         <button
           type="button"

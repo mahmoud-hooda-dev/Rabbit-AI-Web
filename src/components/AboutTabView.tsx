@@ -10,7 +10,7 @@ import {
   Sparkles,
   UserCheck,
 } from 'lucide-react';
-import { RABBIT_APP_VERSION } from '../models';
+import { RABBIT_APP_VERSION, ZYNXOS_PORTAL_URL } from '../models';
 
 interface AboutTabViewProps {
   onBackToChat: () => void;
@@ -99,13 +99,15 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
             <span>Back to Chat</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenPortal}
-            className="spring-tap min-h-[36px] px-3 py-1.5 rounded-full liquid-glass text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:opacity-90"
+          <a
+            href={ZYNXOS_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onOpenPortal()}
+            className="spring-tap min-h-[36px] px-3 py-1.5 rounded-full liquid-glass text-[11px] font-medium text-neutral-700 dark:text-neutral-200 hover:opacity-90 inline-flex items-center"
           >
             News &amp; APK Portal
-          </button>
+          </a>
         </div>
 
         {/* Center Hero Branding */}

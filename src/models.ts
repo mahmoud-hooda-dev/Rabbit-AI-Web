@@ -1,12 +1,11 @@
 export const RABBIT_APP_VERSION = 'V1.0.0';
+export const ZYNXOS_PORTAL_URL = 'https://zynx-os-web.vercel.app/';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 
 export const FREE_TIER_CHAT_FALLBACK_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
   'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
   'gemini-4-hydrogen',

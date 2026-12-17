@@ -25,6 +25,7 @@ import type { AuthUserProfile, ChatSession, ThemePreference } from '../types';
 import {
   GEMINI_MODEL_PRESETS,
   GEMINI_VOICE_PRESETS,
+  ZYNXOS_PORTAL_URL,
   type GeminiVoiceId,
 } from '../models';
 import { RabbitLogo } from './RabbitLogo';
@@ -581,8 +582,10 @@ export const MapNoticeModal: React.FC<{
         </p>
 
         <div className="flex flex-col sm:flex-row gap-2 pt-0.5">
-          <button
-            type="button"
+          <a
+            href={ZYNXOS_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
             onClick={() => {
               onClose();
               onOpenPortal();
@@ -591,7 +594,7 @@ export const MapNoticeModal: React.FC<{
           >
             <Newspaper className="w-3.5 h-3.5" />
             <span>Open News &amp; APK Portal</span>
-          </button>
+          </a>
           <button
             type="button"
             onClick={onClose}

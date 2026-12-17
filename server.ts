@@ -15,12 +15,18 @@ const DEFAULT_MODEL = 'gemini-2.5-flash';
 const FREE_TIER_FALLBACK_MODELS = [
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-  'gemini-2.0-flash-lite',
   'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
   'gemini-4-hydrogen',
 ] as const;
+const KNOWN_PRESET_MODELS = new Set<string>([
+  ...FREE_TIER_FALLBACK_MODELS,
+  'gemini-3-pro-preview',
+  'gemini-2.5-pro',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-4-argon',
+]);
 const searchQuotaCooldownByKey = new Map<string, number>();
 const modelCooldownByKey = new Map<string, number>();
 
@@ -309,12 +315,36 @@ app.post('/api/chat', async (req, res) => {
   };
 
   const selectedModel = (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
-  const isCustomUnlistedModel =
-    !FREE_TIER_FALLBACK_MODELS.includes(
-      selectedModel as (typeof FREE_TIER_FALLBACK_MODELS)[number]
-    ) &&
-    selectedModel !== 'gemini-3-pro-preview' &&
-    selectedModel !== 'gemini-2.5-pro';
+  const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
+
+  const callKeylessPollinationsFallback = async (systemPromptText: string) => {
+    try {
+      const r = await fetch('https://text.pollinations.ai/openai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: 'openai-fast',
+          messages: [
+            { role: 'system', content: systemPromptText },
+            ...(messages ?? []).map((m) => ({
+              role: m.role,
+              content:
+                (m.content || '').trim() ||
+                (m.attachments?.length ? '[User shared an attachment]' : 'Hello'),
+            })),
+          ],
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) return null;
+      const data = (await r.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      return data.choices?.[0]?.message?.content?.trim() || null;
+    } catch {
+      return null;
+    }
+  };
 
   try {
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -326,7 +356,7 @@ app.post('/api/chat', async (req, res) => {
       typeof req.headers['x-gemini-api-key'] === 'string'
         ? req.headers['x-gemini-api-key']
         : undefined;
-    const ai = getAIClient(headerKey);
+    const resolvedKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();
 
     const locationNote = userLocation
       ? `\nUser approximate coordinates (only use if they ask a local question): ${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}.`
@@ -338,6 +368,29 @@ app.post('/api/chat', async (req, res) => {
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
+
+    if (!resolvedKey) {
+      const fallbackReply = await callKeylessPollinationsFallback(systemInstruction);
+      if (fallbackReply) {
+        res.write(`data: ${JSON.stringify({ type: 'delta', text: fallbackReply })}\n\n`);
+        res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+        res.end();
+        return;
+      }
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'error',
+          code: 'AUTH',
+          model: selectedModel,
+          message:
+            'Server Gemini API key is not configured yet. Add GEMINI_API_KEY in Secrets or Settings.',
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+
+    const ai = getAIClient(headerKey);
 
     const sourcesMap = new Map<string, { url: string; title?: string }>();
     let streamedChars = 0;
@@ -586,7 +639,10 @@ app.post('/api/chat', async (req, res) => {
       res.write(
         `data: ${JSON.stringify({
           type: 'error',
-          code: parsedFinal.code,
+          code:
+            parsedFinal.code === 'MODEL_NOT_FOUND' && !isCustomUnlistedModel
+              ? 'GENERAL'
+              : parsedFinal.code,
           model: failedModelName,
           message: parsedFinal.message,
         })}\n\n`
@@ -621,18 +677,22 @@ app.post('/api/chat', async (req, res) => {
   } catch (err: unknown) {
     console.error('Gemini API error:', err);
     const parsed = parseCleanGeminiError(err);
+    const effectiveCode =
+      parsed.code === 'MODEL_NOT_FOUND' && !isCustomUnlistedModel
+        ? 'GENERAL'
+        : parsed.code;
 
     if (!res.headersSent) {
-      res.status(parsed.code === 'MODEL_NOT_FOUND' ? 404 : 500).json({
+      res.status(effectiveCode === 'MODEL_NOT_FOUND' ? 404 : 500).json({
         error: parsed.message,
-        code: parsed.code,
+        code: effectiveCode,
         model: selectedModel,
       });
     } else {
       res.write(
         `data: ${JSON.stringify({
           type: 'error',
-          code: parsed.code,
+          code: effectiveCode,
           model: selectedModel,
           message: parsed.message,
         })}\n\n`
