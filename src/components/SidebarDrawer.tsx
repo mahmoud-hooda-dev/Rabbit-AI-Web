@@ -1,0 +1,365 @@
+import React from 'react';
+import {
+  ArrowUpRight,
+  Download,
+  Info,
+  LogIn,
+  LogOut,
+  Map as MapIcon,
+  MessageSquare,
+  Newspaper,
+  PanelLeftClose,
+  Plus,
+  Settings,
+  Smartphone,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { AuthUserProfile, ChatSession } from '../types';
+import { BrandPerspectiveHeader } from './RabbitLogo';
+
+interface SidebarDrawerProps {
+  isOpen: boolean;
+  isMobileDrawer: boolean;
+  onClose: () => void;
+  sessions: ChatSession[];
+  activeSessionId: string;
+  activeTab: 'chat' | 'about';
+  onSelectSession: (id: string) => void;
+  onNewChat: () => void;
+  onDeleteSession: (id: string) => void;
+  onOpenSettings: () => void;
+  onOpenAboutTab: () => void;
+  onOpenPortal: () => void;
+  onOpenMapNotice: () => void;
+  authUser: AuthUserProfile | null;
+  isOwner: boolean;
+  onOpenAuthModal: () => void;
+  onSignOut: () => void;
+  pwaInstall: {
+    isInstallable: boolean;
+    isInstalled: boolean;
+    isIOS: boolean;
+    install: () => Promise<boolean>;
+  };
+  onOpenIOSGuide: () => void;
+  isThinking: boolean;
+}
+
+export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
+  isOpen,
+  isMobileDrawer,
+  onClose,
+  sessions,
+  activeSessionId,
+  activeTab,
+  onSelectSession,
+  onNewChat,
+  onDeleteSession,
+  onOpenSettings,
+  onOpenAboutTab,
+  onOpenPortal,
+  onOpenMapNotice,
+  authUser,
+  isOwner,
+  onOpenAuthModal,
+  onSignOut,
+  pwaInstall,
+  onOpenIOSGuide,
+  isThinking,
+}) => {
+  if (!isOpen) return null;
+
+  const content = (
+    <aside
+      aria-label="Rabbit AI Navigation and Chat History"
+      className={`h-full flex flex-col justify-between bg-[#E4E7EC]/92 dark:bg-[#131314]/94 liquid-glass-strong select-none ${
+        isMobileDrawer
+          ? 'w-[260px] max-w-[82vw] rounded-r-3xl pt-safe pb-safe spring-drawer-in'
+          : 'w-[244px] shrink-0'
+      }`}
+    >
+      {/* Top Header + New Chat */}
+      <div className="p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2 px-1">
+          <BrandPerspectiveHeader isThinking={isThinking} isOwner={isOwner} />
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={isMobileDrawer ? 'Close navigation drawer' : 'Collapse sidebar'}
+            className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            {isMobileDrawer ? (
+              <X className="w-4 h-4" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onNewChat();
+            if (isMobileDrawer) onClose();
+          }}
+          className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black font-medium text-xs flex items-center justify-between hover:opacity-92"
+        >
+          <span className="flex items-center gap-1.5">
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Chat</span>
+          </span>
+          <span className="hidden lg:inline text-[10px] opacity-65 font-mono-code">
+            Ctrl+K
+          </span>
+        </button>
+
+        {/* Google Sign-In / Synced Account Card */}
+        {authUser ? (
+          <div className="p-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onOpenAuthModal();
+                if (isMobileDrawer) onClose();
+              }}
+              className="flex items-center gap-2 min-w-0 text-left flex-1"
+            >
+              {authUser.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt={authUser.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 rounded-full object-cover shrink-0"
+                />
+              ) : (
+                <div className="w-7 h-7 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-black flex items-center justify-center text-[11px] font-semibold shrink-0">
+                  {authUser.displayName.charAt(0).toUpperCase()}
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className="flex items-center gap-1 min-w-0">
+                  <span className="text-[11px] font-semibold text-neutral-900 dark:text-white truncate">
+                    {authUser.displayName}
+                  </span>
+                  {isOwner && (
+                    <span className="shrink-0 text-[10px] font-semibold text-teal-600 dark:text-teal-300 whitespace-nowrap">
+                      | Owner
+                    </span>
+                  )}
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                  {authUser.email}
+                </div>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="spring-tap min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenAuthModal();
+              if (isMobileDrawer) onClose();
+            }}
+            className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-white/80 dark:bg-white/[0.08] text-neutral-900 dark:text-white text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-white dark:hover:bg-white/[0.12]"
+          >
+            <LogIn className="w-3.5 h-3.5 shrink-0" />
+            <span>Sign in with Google</span>
+          </button>
+        )}
+      </div>
+
+      {/* Chat History List */}
+      <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
+        <div className="px-2 py-1 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+          Recent Chats
+        </div>
+
+        {sessions.length === 0 ? (
+          <div className="px-2.5 py-4 text-[11px] text-neutral-500 dark:text-neutral-400">
+            No saved conversations yet.
+          </div>
+        ) : (
+          sessions.map((session) => {
+            const isActive = activeTab === 'chat' && session.id === activeSessionId;
+            return (
+              <div
+                key={session.id}
+                className={`group flex items-center gap-1 rounded-xl transition-colors ${
+                  isActive
+                    ? 'bg-white/85 dark:bg-white/[0.11] text-neutral-950 dark:text-white'
+                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectSession(session.id);
+                    if (isMobileDrawer) onClose();
+                  }}
+                  className="spring-tap flex-1 min-h-[36px] px-2.5 py-1.5 flex items-center gap-2 text-left min-w-0"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                  <span className="text-xs truncate">{session.title || 'New Chat'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDeleteSession(session.id);
+                  }}
+                  title="Delete chat"
+                  aria-label={`Delete ${session.title}`}
+                  className="spring-tap min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg opacity-65 sm:opacity-0 sm:group-hover:opacity-100 hover:text-neutral-950 dark:hover:text-white"
+                >
+                  <Trash2 className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Bottom Links */}
+      <div className="p-2.5 space-y-0.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+        {/* Compact Liquid Glass Android App Advertisement Card */}
+        <button
+          type="button"
+          onClick={() => {
+            onOpenPortal();
+            if (isMobileDrawer) onClose();
+          }}
+          className="spring-tap w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-1 hover:bg-white/75 dark:hover:bg-white/[0.10] group"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-teal-400/20 to-purple-500/25 flex items-center justify-center text-teal-600 dark:text-teal-300 shrink-0">
+              <Smartphone className="w-3.5 h-3.5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[11px] font-semibold text-neutral-950 dark:text-white truncate">
+                Get Rabbit AI for Android
+              </div>
+              <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                ZynxOS News &amp; APK Portal
+              </div>
+            </div>
+          </div>
+          <ArrowUpRight className="w-3.5 h-3.5 shrink-0 text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-white transition-colors" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenMapNotice();
+            if (isMobileDrawer) onClose();
+          }}
+          className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <MapIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">Map</span>
+          </span>
+          <span className="text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
+            Android App
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenPortal();
+            if (isMobileDrawer) onClose();
+          }}
+          className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
+        >
+          <Newspaper className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">Rabbit AI News &amp; APK Portal</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenAboutTab();
+            if (isMobileDrawer) onClose();
+          }}
+          className={`spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs ${
+            activeTab === 'about'
+              ? 'bg-white/85 dark:bg-white/[0.11] text-neutral-950 dark:text-white font-medium'
+              : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            <span>About App</span>
+          </span>
+          <span className="text-[10px] font-mono-code text-neutral-400 dark:text-neutral-500">
+            V1.0.0
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenSettings();
+            if (isMobileDrawer) onClose();
+          }}
+          className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
+        >
+          <Settings className="w-3.5 h-3.5 shrink-0" />
+          <span>Settings</span>
+        </button>
+
+        {!pwaInstall.isInstalled && pwaInstall.isInstallable && (
+          <button
+            type="button"
+            onClick={() => void pwaInstall.install()}
+            className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs font-medium bg-neutral-900/10 dark:bg-white/10 text-neutral-950 dark:text-white hover:bg-neutral-900/15 dark:hover:bg-white/15"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Install Rabbit AI</span>
+          </button>
+        )}
+
+        {!pwaInstall.isInstalled && !pwaInstall.isInstallable && pwaInstall.isIOS && (
+          <button
+            type="button"
+            onClick={onOpenIOSGuide}
+            className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs font-medium bg-neutral-900/10 dark:bg-white/10 text-neutral-950 dark:text-white hover:bg-neutral-900/15 dark:hover:bg-white/15"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Add to Home Screen</span>
+          </button>
+        )}
+
+        <div className="pt-1.5 px-2.5 flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400">
+          <span className="truncate">ZynxOS 3 by Mahmoud</span>
+          <span className="font-mono-code text-[10px]">V1.0.0</span>
+        </div>
+      </div>
+    </aside>
+  );
+
+  if (isMobileDrawer) {
+    return (
+      <div className="fixed inset-0 z-50 flex">
+        <div
+          className="fixed inset-0 bg-black/55 backdrop-blur-sm transition-opacity"
+          onClick={onClose}
+          aria-hidden="true"
+        />
+        <div className="relative z-10 h-full">{content}</div>
+      </div>
+    );
+  }
+
+  return content;
+};

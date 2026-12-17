@@ -1,0 +1,867 @@
+import 'dotenv/config';
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+const FREE_TIER_FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-2.0-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-4-hydrogen',
+] as const;
+const searchQuotaCooldownByKey = new Map<string, number>();
+const modelCooldownByKey = new Map<string, number>();
+
+function getAIClient(overrideKey?: string) {
+  const apiKey = (process.env.GEMINI_API_KEY || overrideKey || '').trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured. Add it in Secrets or Settings.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function getAudioAIClient(overrideKey?: string) {
+  const apiKey = (process.env.GEMINI_API_KEY || overrideKey || '').trim();
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured. Add it in Secrets or Settings.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+}
+
+function pcmToWavBuffer(pcmData: Buffer, sampleRate = 24000, channels = 1, bitDepth = 16): Buffer {
+  const byteRate = (sampleRate * channels * bitDepth) / 8;
+  const blockAlign = (channels * bitDepth) / 8;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + pcmData.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(channels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitDepth, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(pcmData.length, 40);
+  return Buffer.concat([header, pcmData]);
+}
+
+function cleanTextForSpeech(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, ' Code block omitted. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_~>-]{1,3}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 3200);
+}
+
+interface IncomingAttachment {
+  name: string;
+  mimeType: string;
+  data: string;
+  kind: 'image' | 'document' | 'text';
+  textContent?: string;
+}
+
+interface IncomingMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: IncomingAttachment[];
+}
+
+const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3.
+Identity & Response Style rules:
+- Answer every prompt directly, naturally, and concisely from the very first word.
+- Do NOT repeat your introduction or start replies with "Hello! I am Rabbit AI, a fast, responsive, and intelligent AI assistant created by Mahmoud and powered by ZynxOS 3."
+- ONLY introduce yourself as Rabbit AI created by Mahmoud and powered by ZynxOS 3 when the user specifically asks "who are you", "what are you", or asks about your creator/origin.
+- Never refer to yourself as ZynxOS 3, Gemini, or any other assistant name—your name is exclusively Rabbit AI.
+- If asked whether you have an app (Android app, mobile app, desktop app, or APK), confirm clearly that Rabbit AI has BOTH:
+  1. The official Rabbit AI Android App (APK for Android 6.0 – Android 17), available to download on the Rabbit AI News & APK Portal inside the app menu.
+  2. This Cross-Device Web App / PWA (V1.0.0), installable natively on Android, iOS Safari, Windows, and Mac PCs.
+- If asked about Maps on the web app, note that interactive Maps are exclusively available in the Rabbit AI Android App (Android 6.0 – 17).
+- Use clean Markdown formatting when helpful.`;
+
+const app = express();
+app.use(express.json({ limit: '20mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'Rabbit AI',
+    version: 'V1.0.0',
+    defaultModel: DEFAULT_MODEL,
+    hasServerKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+  });
+});
+
+function buildUserBlocks(msg: IncomingMessage) {
+  const blocks: Array<
+    | { type: 'text'; text: string }
+    | { type: 'image'; mime_type: string; data: string }
+    | { type: 'document'; mime_type: string; data: string }
+  > = [];
+
+  if (msg.attachments && msg.attachments.length > 0) {
+    for (const att of msg.attachments) {
+      if (att.kind === 'image' && att.data) {
+        blocks.push({
+          type: 'image',
+          mime_type: att.mimeType || 'image/png',
+          data: att.data,
+        });
+      } else if (att.kind === 'document' && att.data && att.mimeType === 'application/pdf') {
+        blocks.push({
+          type: 'document',
+          mime_type: 'application/pdf',
+          data: att.data,
+        });
+      } else if (att.textContent) {
+        blocks.push({
+          type: 'text',
+          text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 24000)}\n\`\`\``,
+        });
+      }
+    }
+  }
+
+  const trimmedText = (msg.content || '').trim();
+  if (trimmedText) {
+    blocks.push({ type: 'text', text: trimmedText });
+  } else if (blocks.length > 0) {
+    blocks.push({ type: 'text', text: 'Please analyze the attached content.' });
+  }
+
+  return blocks;
+}
+
+function buildGenerateContentParts(msg: IncomingMessage) {
+  const parts: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [];
+
+  if (msg.attachments && msg.attachments.length > 0) {
+    for (const att of msg.attachments) {
+      if (
+        (att.kind === 'image' || (att.kind === 'document' && att.mimeType === 'application/pdf')) &&
+        att.data
+      ) {
+        parts.push({
+          inlineData: {
+            mimeType: att.mimeType || 'image/png',
+            data: att.data,
+          },
+        });
+      } else if (att.textContent) {
+        parts.push({
+          text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 24000)}\n\`\`\``,
+        });
+      }
+    }
+  }
+
+  const trimmedText = (msg.content || '').trim();
+  if (trimmedText) {
+    parts.push({ text: trimmedText });
+  } else if (parts.length > 0) {
+    parts.push({ text: 'Please analyze the attached content.' });
+  }
+
+  return parts;
+}
+
+interface ParsedApiError {
+  code: 'MODEL_NOT_FOUND' | 'AUTH' | 'RATE_LIMIT' | 'UPSTREAM' | 'GENERAL';
+  message: string;
+}
+
+function parseCleanGeminiError(err: unknown): ParsedApiError {
+  const raw = err instanceof Error ? err.message : String(err ?? 'Unknown error');
+  let cleanMsg = raw;
+  let numericCode: number | undefined;
+  let statusStr = '';
+
+  const jsonStart = raw.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as {
+        error?: { code?: number; status?: string; message?: string };
+        code?: number;
+        status?: string;
+        message?: string;
+      };
+      const inner = parsed.error ?? parsed;
+      if (typeof inner.code === 'number') numericCode = inner.code;
+      if (typeof inner.status === 'string') statusStr = inner.status;
+      if (typeof inner.message === 'string' && inner.message.trim()) {
+        cleanMsg = inner.message.trim();
+      }
+    } catch {
+      cleanMsg = raw.slice(0, jsonStart).trim() || raw;
+    }
+  }
+
+  const combined = `${raw} ${cleanMsg} ${statusStr}`.toLowerCase();
+
+  if (
+    numericCode === 404 ||
+    statusStr === 'NOT_FOUND' ||
+    /\b404\b/.test(combined) ||
+    combined.includes('not_found') ||
+    combined.includes('is no longer available') ||
+    combined.includes('is not found for api version') ||
+    combined.includes('not supported for generatecontent')
+  ) {
+    return {
+      code: 'MODEL_NOT_FOUND',
+      message:
+        'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+    };
+  }
+
+  if (
+    numericCode === 403 ||
+    numericCode === 401 ||
+    combined.includes('api_key_invalid') ||
+    combined.includes('permission_denied') ||
+    combined.includes('api key not valid')
+  ) {
+    return {
+      code: 'AUTH',
+      message: 'API key is missing or invalid. Please check your Gemini API key in Settings.',
+    };
+  }
+
+  if (
+    numericCode === 429 ||
+    statusStr === 'RESOURCE_EXHAUSTED' ||
+    combined.includes('resource_exhausted') ||
+    combined.includes('quota') ||
+    combined.includes('rate limit')
+  ) {
+    return {
+      code: 'RATE_LIMIT',
+      message: 'Usage limit reached for this Gemini model right now. Switching to another model...',
+    };
+  }
+
+  if (
+    numericCode === 502 ||
+    numericCode === 503 ||
+    numericCode === 504 ||
+    /\b(502|503|504)\b/.test(combined) ||
+    combined.includes('bad gateway') ||
+    combined.includes('unavailable') ||
+    combined.includes('overloaded') ||
+    combined.includes('econnreset') ||
+    combined.includes('fetch failed')
+  ) {
+    return {
+      code: 'UPSTREAM',
+      message: 'Temporary upstream service issue. Retrying automatically...',
+    };
+  }
+
+  return {
+    code: 'GENERAL',
+    message:
+      cleanMsg.replace(/\{[\s\S]*\}/g, '').trim() ||
+      'Unable to complete your request. Please try again.',
+  };
+}
+
+app.post('/api/chat', async (req, res) => {
+  const {
+    messages,
+    model = DEFAULT_MODEL,
+    useSearch = true,
+    userLocation,
+  } = req.body as {
+    messages?: IncomingMessage[];
+    model?: string;
+    useSearch?: boolean;
+    userLocation?: { latitude: number; longitude: number } | null;
+  };
+
+  const selectedModel = (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
+  const isCustomUnlistedModel =
+    !FREE_TIER_FALLBACK_MODELS.includes(
+      selectedModel as (typeof FREE_TIER_FALLBACK_MODELS)[number]
+    ) &&
+    selectedModel !== 'gemini-3-pro-preview' &&
+    selectedModel !== 'gemini-2.5-pro';
+
+  try {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      res.status(400).json({ error: 'Messages array is required.' });
+      return;
+    }
+
+    const headerKey =
+      typeof req.headers['x-gemini-api-key'] === 'string'
+        ? req.headers['x-gemini-api-key']
+        : undefined;
+    const ai = getAIClient(headerKey);
+
+    const locationNote = userLocation
+      ? `\nUser approximate coordinates (only use if they ask a local question): ${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}.`
+      : '';
+    const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + locationNote;
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const sourcesMap = new Map<string, { url: string; title?: string }>();
+    let streamedChars = 0;
+
+    // Strictly text-only Interactions stream (never passes responseModalities)
+    const runViaInteractions = async (targetModel: string, enableSearchTool: boolean) => {
+      const lastMessage = messages[messages.length - 1];
+      const hasHistory = messages.length > 1;
+      const inputPayload = hasHistory
+        ? messages.map((msg) =>
+            msg.role === 'user'
+              ? { type: 'user_input' as const, content: buildUserBlocks(msg) }
+              : {
+                  type: 'model_output' as const,
+                  content: [{ type: 'text' as const, text: msg.content || '' }],
+                }
+          )
+        : buildUserBlocks(lastMessage);
+
+      const stream = await ai.interactions.create({
+        model: targetModel,
+        input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
+        system_instruction: systemInstruction,
+        ...(enableSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
+        stream: true,
+        store: false,
+      });
+
+      for await (const event of stream) {
+        if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
+          if (event.delta.text) {
+            streamedChars += event.delta.text.length;
+            res.write(
+              `data: ${JSON.stringify({ type: 'delta', text: event.delta.text })}\n\n`
+            );
+          }
+          const anns = (
+            event.delta as {
+              annotations?: Array<{ type?: string; url?: string; title?: string }>;
+            }
+          ).annotations;
+          if (Array.isArray(anns)) {
+            for (const ann of anns) {
+              if (ann.type === 'url_citation' && ann.url && !sourcesMap.has(ann.url)) {
+                sourcesMap.set(ann.url, { url: ann.url, title: ann.title });
+              }
+            }
+          }
+        } else if (event.event_type === 'interaction.completed') {
+          const interactionObj = event.interaction as {
+            output_text?: string;
+            steps?: Array<{
+              type?: string;
+              content?: Array<{
+                type?: string;
+                text?: string;
+                annotations?: Array<{ type?: string; url?: string; title?: string }>;
+              }>;
+            }>;
+          };
+
+          if (streamedChars === 0) {
+            const fallbackText =
+              interactionObj?.output_text ||
+              (interactionObj?.steps ?? [])
+                .filter((s) => s.type === 'model_output')
+                .flatMap((s) => s.content ?? [])
+                .filter((b) => b.type === 'text' && b.text)
+                .map((b) => b.text)
+                .join('');
+
+            if (fallbackText) {
+              streamedChars += fallbackText.length;
+              res.write(
+                `data: ${JSON.stringify({ type: 'delta', text: fallbackText })}\n\n`
+              );
+            }
+          }
+
+          for (const step of interactionObj?.steps ?? []) {
+            if (step.type === 'model_output') {
+              for (const block of step.content ?? []) {
+                if (block.type === 'text') {
+                  for (const ann of block.annotations ?? []) {
+                    if (ann.type === 'url_citation' && ann.url && !sourcesMap.has(ann.url)) {
+                      sourcesMap.set(ann.url, { url: ann.url, title: ann.title });
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    // Strictly text-only GenerateContent stream (never passes responseModalities: ['AUDIO'])
+    const runViaGenerateContent = async (targetModel: string, enableSearchTool: boolean) => {
+      const contents = messages.map((msg) => ({
+        role: msg.role === 'assistant' ? ('model' as const) : ('user' as const),
+        parts: buildGenerateContentParts(msg),
+      }));
+
+      const disableThinking =
+        targetModel === 'gemini-2.5-flash' || targetModel === 'gemini-2.5-flash-lite';
+
+      const stream = await ai.models.generateContentStream({
+        model: targetModel,
+        contents,
+        config: {
+          systemInstruction,
+          ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+          ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+        },
+      });
+
+      for await (const chunk of stream) {
+        if (chunk.text) {
+          streamedChars += chunk.text.length;
+          res.write(`data: ${JSON.stringify({ type: 'delta', text: chunk.text })}\n\n`);
+        }
+        const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+        for (const gc of chunks) {
+          if (gc.web?.uri && !sourcesMap.has(gc.web.uri)) {
+            sourcesMap.set(gc.web.uri, {
+              url: gc.web.uri,
+              title: gc.web.title,
+            });
+          }
+        }
+      }
+    };
+
+    const runSingleModelAttempt = async (targetModel: string, enableSearchTool: boolean) => {
+      const preferGenerateContent =
+        targetModel.startsWith('gemini-2.0') || targetModel.startsWith('gemini-2.5');
+      if (preferGenerateContent) {
+        try {
+          await runViaGenerateContent(targetModel, enableSearchTool);
+        } catch (gcErr) {
+          const parsedGcErr = parseCleanGeminiError(gcErr);
+          if (
+            parsedGcErr.code === 'AUTH' ||
+            parsedGcErr.code === 'RATE_LIMIT' ||
+            parsedGcErr.code === 'MODEL_NOT_FOUND' ||
+            streamedChars > 0
+          ) {
+            throw gcErr;
+          }
+          await runViaInteractions(targetModel, enableSearchTool);
+        }
+      } else {
+        try {
+          await runViaInteractions(targetModel, enableSearchTool);
+        } catch (ixErr) {
+          const parsedIxErr = parseCleanGeminiError(ixErr);
+          if (
+            parsedIxErr.code === 'AUTH' ||
+            parsedIxErr.code === 'RATE_LIMIT' ||
+            parsedIxErr.code === 'MODEL_NOT_FOUND' ||
+            streamedChars > 0
+          ) {
+            throw ixErr;
+          }
+          await runViaGenerateContent(targetModel, enableSearchTool);
+        }
+      }
+    };
+
+    const keyBucket = headerKey?.trim() || '__env__';
+    const rawCandidateModels = isCustomUnlistedModel
+      ? [selectedModel]
+      : Array.from(new Set([selectedModel, ...FREE_TIER_FALLBACK_MODELS]));
+
+    const now = Date.now();
+    const activeCandidates = rawCandidateModels.filter((m) => {
+      const until = modelCooldownByKey.get(`${keyBucket}:${m}`) ?? 0;
+      return now >= until;
+    });
+    const modelsToTry =
+      activeCandidates.length > 0 ? activeCandidates : rawCandidateModels;
+
+    let lastModelError: unknown = null;
+    let failedModelName = selectedModel;
+
+    for (const candidateModel of modelsToTry) {
+      if (streamedChars > 0) break;
+      const searchCooldownUntil = searchQuotaCooldownByKey.get(keyBucket) ?? 0;
+      const allowSearchThisTurn = Boolean(useSearch) && Date.now() >= searchCooldownUntil;
+
+      try {
+        try {
+          await runSingleModelAttempt(candidateModel, allowSearchThisTurn);
+        } catch (searchErr) {
+          const parsed = parseCleanGeminiError(searchErr);
+          if (parsed.code === 'AUTH' || streamedChars > 0) {
+            throw searchErr;
+          }
+          if (allowSearchThisTurn) {
+            if (parsed.code === 'RATE_LIMIT') {
+              searchQuotaCooldownByKey.set(keyBucket, Date.now() + 5 * 60 * 1000);
+            }
+            await runSingleModelAttempt(candidateModel, false);
+          } else {
+            throw searchErr;
+          }
+        }
+
+        if (streamedChars > 0) {
+          lastModelError = null;
+          break;
+        }
+      } catch (modelErr) {
+        lastModelError = modelErr;
+        failedModelName = candidateModel;
+        const parsed = parseCleanGeminiError(modelErr);
+
+        if (parsed.code === 'AUTH' || streamedChars > 0) {
+          throw modelErr;
+        }
+
+        if (parsed.code === 'RATE_LIMIT' || parsed.code === 'UPSTREAM') {
+          modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 90 * 1000);
+          continue;
+        }
+
+        if (parsed.code === 'MODEL_NOT_FOUND') {
+          if (isCustomUnlistedModel) {
+            throw modelErr;
+          }
+          // Silently skip deprecated/unavailable fallback models in rotation
+          modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 10 * 60 * 1000);
+          continue;
+        }
+
+        // General/502-like transient failure on a fallback model -> rotate to next free-tier model
+        if (!isCustomUnlistedModel) {
+          continue;
+        }
+        throw modelErr;
+      }
+    }
+
+    if (streamedChars === 0 && lastModelError) {
+      const parsedFinal = parseCleanGeminiError(lastModelError);
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'error',
+          code: parsedFinal.code,
+          model: failedModelName,
+          message: parsedFinal.message,
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+
+    if (streamedChars === 0) {
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'error',
+          code: 'GENERAL',
+          message: 'Model completed without returning text. Please try again.',
+        })}\n\n`
+      );
+      res.end();
+      return;
+    }
+
+    if (sourcesMap.size > 0) {
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'sources',
+          sources: Array.from(sourcesMap.values()),
+        })}\n\n`
+      );
+    }
+
+    res.write(`data: ${JSON.stringify({ type: 'done' })}\n\n`);
+    res.end();
+  } catch (err: unknown) {
+    console.error('Gemini API error:', err);
+    const parsed = parseCleanGeminiError(err);
+
+    if (!res.headersSent) {
+      res.status(parsed.code === 'MODEL_NOT_FOUND' ? 404 : 500).json({
+        error: parsed.message,
+        code: parsed.code,
+        model: selectedModel,
+      });
+    } else {
+      res.write(
+        `data: ${JSON.stringify({
+          type: 'error',
+          code: parsed.code,
+          model: selectedModel,
+          message: parsed.message,
+        })}\n\n`
+      );
+      res.end();
+    }
+  }
+});
+
+// Unlimited $0 Image Generation via free, keyless Pollinations endpoint (no Gemini/Imagen quota blocks)
+app.post('/api/image', (req, res) => {
+  const { prompt } = req.body as { prompt?: string };
+  const rawPrompt = (prompt || '').trim();
+  if (!rawPrompt) {
+    res.status(400).json({ error: 'An image prompt is required.' });
+    return;
+  }
+
+  const stripped = rawPrompt
+    .replace(
+      /^(?:please\s+)?(?:draw|sketch|paint|illustrate|render|create|generate|make)\s+(?:me\s+)?(?:an?\s+)?(?:image|picture|photo|artwork|illustration|wallpaper)\s+(?:of\s+)?/i,
+      ''
+    )
+    .replace(/^(?:please\s+)?(?:draw|paint|sketch|illustrate)\s+(?:me\s+)?/i, '')
+    .trim();
+  const enhancedPrompt = stripped.length >= 2 ? stripped : rawPrompt;
+
+  const seed = Math.max(1, Date.now() % 2147483647);
+  const encoded = encodeURIComponent(enhancedPrompt);
+  const primaryUrl = `https://image.pollinations.ai/prompt/${encoded}?model=turbo&width=1024&height=1024&nologo=true&private=true&seed=${seed}`;
+  const fallbackUrl = `https://api.airforce/imagine2?prompt=${encoded}&size=1024x1024`;
+
+  res.json({
+    imageDataUrl: primaryUrl,
+    fallbackUrl,
+    mimeType: 'image/jpeg',
+    caption: `Generated image for "${enhancedPrompt}"`,
+    model: 'Pollinations Turbo',
+    seed,
+  });
+});
+
+// Voice Read-Aloud: Try Gemini Neural Audio first (gemini-2.5-flash AUDIO + fallback TTS),
+// returning graceful fallbackToBrowserTTS signal on quota/502 so client speechSynthesis runs unlimited times.
+app.post('/api/tts', async (req, res) => {
+  const { text, voice = 'Aoede' } = req.body as {
+    text?: string;
+    voice?: string;
+  };
+
+  const allowedVoices = new Set(['Aoede', 'Zephyr', 'Puck', 'Charon']);
+  const selectedVoice = allowedVoices.has(voice) ? voice : 'Aoede';
+  const speechText = cleanTextForSpeech(text || '');
+
+  if (!speechText) {
+    res.status(400).json({ error: 'No readable text provided for audio playback.' });
+    return;
+  }
+
+  try {
+    const headerKey =
+      typeof req.headers['x-gemini-api-key'] === 'string'
+        ? req.headers['x-gemini-api-key']
+        : undefined;
+    const audioAi = getAudioAIClient(headerKey);
+
+    const extractAndReturnAudioPart = (
+      parts: Array<{ inlineData?: { data?: string; mimeType?: string } }>
+    ) => {
+      const audioPart = parts.find((p) => p.inlineData?.data);
+      if (!audioPart?.inlineData?.data) return null;
+
+      const rawMime = audioPart.inlineData.mimeType || 'audio/wav';
+      let base64Out = audioPart.inlineData.data;
+      let outMime = rawMime;
+
+      if (rawMime.toLowerCase().includes('l16') || rawMime.toLowerCase().includes('pcm')) {
+        const rateMatch = rawMime.match(/rate=(\d+)/i);
+        const rate = rateMatch ? Number(rateMatch[1]) : 24000;
+        const wavBuf = pcmToWavBuffer(Buffer.from(base64Out, 'base64'), rate);
+        base64Out = wavBuf.toString('base64');
+        outMime = 'audio/wav';
+      }
+
+      return {
+        audioDataUrl: `data:${outMime};base64,${base64Out}`,
+        mimeType: outMime,
+        voice: selectedVoice,
+      };
+    };
+
+    // 1) Try gemini-2.5-flash with responseModalities: ["AUDIO"] first
+    try {
+      const flashAudioRes = await audioAi.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: speechText,
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoice },
+            },
+          },
+        },
+      });
+      const extracted = extractAndReturnAudioPart(
+        flashAudioRes.candidates?.[0]?.content?.parts ?? []
+      );
+      if (extracted) {
+        res.json(extracted);
+        return;
+      }
+    } catch {
+      // Fall through to dedicated Gemini TTS models
+    }
+
+    // 2) Try gemini-3.8-flash-lite-tts via v1beta Interactions API
+    try {
+      const interaction = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: speechText,
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [{ language: 'en-US', voice: selectedVoice }],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (audio?.data) {
+        const mimeType = audio.mime_type || 'audio/wav';
+        res.json({
+          audioDataUrl: `data:${mimeType};base64,${audio.data}`,
+          mimeType,
+          voice: selectedVoice,
+        });
+        return;
+      }
+    } catch {
+      // Fall through to gemini-2.5-flash-preview-tts
+    }
+
+    // 3) Try gemini-2.5-flash-preview-tts with responseModalities: ["AUDIO"]
+    try {
+      const previewTtsRes = await audioAi.models.generateContent({
+        model: 'gemini-2.5-flash-preview-tts',
+        contents: speechText,
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoice },
+            },
+          },
+        },
+      });
+      const extracted = extractAndReturnAudioPart(
+        previewTtsRes.candidates?.[0]?.content?.parts ?? []
+      );
+      if (extracted) {
+        res.json(extracted);
+        return;
+      }
+    } catch {
+      // Fall through to unlimited browser speechSynthesis
+    }
+
+    res.json({
+      audioDataUrl: null,
+      fallbackToBrowserTTS: true,
+      voice: selectedVoice,
+    });
+  } catch {
+    res.json({
+      audioDataUrl: null,
+      fallbackToBrowserTTS: true,
+      voice: selectedVoice,
+    });
+  }
+});
+
+async function startServer() {
+  const httpServer = http.createServer(app);
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: hmrDisabled ? false : { server: httpServer },
+      },
+      appType: 'spa',
+    });
+
+    if (hmrDisabled) {
+      app.get('/@vite/client', async (_req, res, next) => {
+        try {
+          const transformed = await vite.transformRequest('/@vite/client');
+          if (!transformed?.code) return next();
+          const patched = transformed.code.replace(
+            /const transport = normalizeModuleRunnerTransport\([\s\S]*?let willUnload = false;/,
+            'const transport = normalizeModuleRunnerTransport({ connect() {}, disconnect() {}, send() {} });let willUnload = false;'
+          );
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          res.send(patched);
+        } catch (err) {
+          next(err);
+        }
+      });
+    }
+
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req, res) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build not found. Run npm run build first.');
+      }
+    });
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`Rabbit AI server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

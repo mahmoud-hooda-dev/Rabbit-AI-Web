@@ -1,0 +1,353 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Light Mode: Eye-comfortable neutral mist & stone (zero blue tint) */
+    --bg-canvas: #ECEEF2;
+    --bg-panel: #E4E7EC;
+    --bg-surface: rgba(255, 255, 255, 0.72);
+    --bg-glass: rgba(255, 255, 255, 0.56);
+    --bg-glass-strong: rgba(249, 250, 251, 0.78);
+    --text-primary: #141517;
+    --text-secondary: #52555C;
+    --text-muted: #767A83;
+    --glass-highlight: rgba(255, 255, 255, 0.85);
+    --glass-shadow: 0 12px 36px -8px rgba(18, 19, 22, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+    --hairline: rgba(20, 21, 23, 0.08);
+  }
+
+  .dark {
+    /* Dark Mode: Pure OLED Black & Neutral Charcoal (strictly zero blue tint) */
+    --bg-canvas: #000000;
+    --bg-panel: #131314;
+    --bg-surface: rgba(19, 19, 20, 0.86);
+    --bg-glass: rgba(19, 19, 20, 0.68);
+    --bg-glass-strong: rgba(24, 24, 26, 0.84);
+    --text-primary: #F4F4F5;
+    --text-secondary: #A1A1AA;
+    --text-muted: #71717A;
+    --glass-highlight: rgba(255, 255, 255, 0.11);
+    --glass-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --hairline: rgba(255, 255, 255, 0.08);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior: none;
+  }
+
+  .dark body {
+    letter-spacing: 0.005em;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Safe area helpers for edge-to-edge mobile & notched displays */
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+.pb-safe {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+}
+
+/* Borderless Liquid Glass surfaces */
+.liquid-glass {
+  background: var(--bg-glass);
+  backdrop-filter: blur(24px) saturate(140%);
+  -webkit-backdrop-filter: blur(24px) saturate(140%);
+  box-shadow: var(--glass-shadow);
+  border: none;
+}
+
+.liquid-glass-strong {
+  background: var(--bg-glass-strong);
+  backdrop-filter: blur(28px) saturate(150%);
+  -webkit-backdrop-filter: blur(28px) saturate(150%);
+  box-shadow: var(--glass-shadow);
+  border: none;
+}
+
+.liquid-glass-pill {
+  background: rgba(255, 255, 255, 0.58);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.16),
+    inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.dark .liquid-glass-pill {
+  background: rgba(19, 19, 20, 0.52);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.45),
+    inset 0 1px 1px rgba(255, 255, 255, 0.28);
+}
+
+/* Water-ripple scan animation for Liquid Glass containers */
+@keyframes waterRippleScan {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.55;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+    opacity: 0;
+  }
+}
+
+.water-ripple-overlay {
+  position: relative;
+  overflow: hidden;
+}
+
+.water-ripple-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 45%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.10) 58%,
+    transparent 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-120%) skewX(-18deg);
+}
+
+.water-ripple-active::after {
+  animation: waterRippleScan 2.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+/* Upward water-ripple wave radiating from input bar on message send */
+@keyframes upwardWaterWave {
+  0% {
+    transform: translateY(0) scaleX(0.72) scaleY(0.4);
+    opacity: 0.65;
+  }
+  65% {
+    opacity: 0.25;
+  }
+  100% {
+    transform: translateY(-210px) scaleX(1.18) scaleY(1.6);
+    opacity: 0;
+  }
+}
+
+.send-wave-ripple {
+  animation: upwardWaterWave 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Spring-animated popover sheet */
+@keyframes springPopoverIn {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.94);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.spring-popover-in {
+  animation: springPopoverIn 0.28s cubic-bezier(0.22, 1.25, 0.36, 1) both;
+}
+
+/* Spring modal & drawer fluid entry */
+@keyframes springModalIn {
+  0% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.95);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+.spring-modal-in {
+  animation: springModalIn 0.32s cubic-bezier(0.22, 1.15, 0.36, 1) both;
+}
+
+@keyframes springDrawerIn {
+  0% {
+    opacity: 0.5;
+    transform: translateX(-28px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.spring-drawer-in {
+  animation: springDrawerIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.spring-tap {
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease, opacity 180ms ease;
+}
+
+.spring-tap:active {
+  transform: scale(0.95);
+}
+
+.morph-pill-transition {
+  transition:
+    width 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-width 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 350ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Glassified blur-to-sharp text reveal */
+@keyframes glassBlurToSharp {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0);
+  }
+}
+
+.glass-text-reveal {
+  animation: glassBlurToSharp 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Perspective transition for "By Mahmoud" animated header */
+@keyframes perspectiveWordCycle {
+  0%, 42% {
+    transform: perspective(600px) rotateX(0deg) translateY(0);
+    opacity: 1;
+  }
+  48% {
+    transform: perspective(600px) rotateX(78deg) translateY(-4px);
+    opacity: 0;
+  }
+  52% {
+    transform: perspective(600px) rotateX(-78deg) translateY(4px);
+    opacity: 0;
+  }
+  58%, 94% {
+    transform: perspective(600px) rotateX(0deg) translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: perspective(600px) rotateX(0deg) translateY(0);
+    opacity: 1;
+  }
+}
+
+.perspective-header-stage {
+  perspective: 700px;
+  transform-style: preserve-3d;
+}
+
+/* Galaxy AI-inspired Rabbit logo cosmic pulse while thinking */
+@keyframes rabbitOrbitShimmer {
+  0%, 100% {
+    transform: scale(1) rotate(0deg);
+    filter: drop-shadow(0 0 6px rgba(45, 212, 191, 0.35));
+  }
+  50% {
+    transform: scale(1.09) rotate(4deg);
+    filter: drop-shadow(0 0 14px rgba(168, 85, 247, 0.55));
+  }
+}
+
+.rabbit-galaxy-anim {
+  animation: rabbitOrbitShimmer 2.4s ease-in-out infinite;
+}
+
+@keyframes wakeRippleRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.55);
+    opacity: 0;
+  }
+}
+
+.wake-ripple-ring {
+  animation: wakeRippleRing 1.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Subtle neutral scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 134, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 134, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .water-ripple-active::after,
+  .glass-text-reveal,
+  .rabbit-galaxy-anim,
+  .wake-ripple-ring {
+    animation: none !important;
+    filter: none !important;
+    transform: none !important;
+  }
+}

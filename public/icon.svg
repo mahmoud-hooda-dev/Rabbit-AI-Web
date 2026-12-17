@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#000000"/>
+  <defs>
+    <radialGradient id="pearlGlow" cx="50%" cy="42%" r="55%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#D4D4D8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rabbitSilver" x1="160" y1="90" x2="352" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="50%" stop-color="#E4E4E7"/>
+      <stop offset="100%" stop-color="#A1A1AA"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#pearlGlow)"/>
+  <!-- Left Rabbit Ear -->
+  <path d="M214 214 C196 154, 178 108, 198 94 C218 80, 240 132, 246 196" fill="url(#rabbitSilver)" opacity="0.95"/>
+  <!-- Right Rabbit Ear -->
+  <path d="M298 214 C316 154, 334 108, 314 94 C294 80, 272 132, 266 196" fill="url(#rabbitSilver)" opacity="0.88"/>
+  <!-- Galaxy AI 4-point Star Core -->
+  <path d="M256 176 C264 242, 274 252, 344 260 C274 268, 264 278, 256 348 C248 278, 238 268, 168 260 C238 252, 248 242, 256 176 Z" fill="url(#rabbitSilver)"/>
+  <!-- Inner Core Cutout / Pupil Spark -->
+  <circle cx="256" cy="260" r="14" fill="#000000"/>
+  <circle cx="256" cy="260" r="5" fill="#FFFFFF"/>
+  <!-- Companion Micro Spark -->
+  <path d="M352 152 C354 166, 358 170, 372 172 C358 174, 354 178, 352 192 C350 178, 346 174, 332 172 C346 170, 350 166, 352 152 Z" fill="#E4E4E7" opacity="0.85"/>
+</svg>

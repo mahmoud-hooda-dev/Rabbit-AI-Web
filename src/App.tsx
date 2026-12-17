@@ -1,0 +1,2143 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FileText,
+  ImagePlus,
+  Info,
+  Keyboard,
+  Loader2,
+  LogIn,
+  Map as MapIcon,
+  Menu,
+  MessageSquare,
+  Moon,
+  Newspaper,
+  PanelLeftOpen,
+  Plus,
+  RotateCcw,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+  Smartphone,
+  Square,
+  Sun,
+  Volume2,
+  WifiOff,
+} from 'lucide-react';
+import type {
+  AuthUserProfile,
+  ChatAttachment,
+  ChatMessage,
+  ChatSession,
+  GroundingSource,
+  ThemePreference,
+} from './types';
+import {
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_VOICE,
+  GEMINI_VOICE_PRESETS,
+  type GeminiVoiceId,
+  getModelDisplayName,
+  isImageGenerationPrompt,
+  isOwnerEmail,
+} from './models';
+import { useAdaptiveLayout } from './hooks/useAdaptiveLayout';
+import { useVoiceAndWakeWord } from './hooks/useVoiceAndWakeWord';
+import { useOnlineStatus, usePWAInstall } from './utils/pwa';
+import {
+  buildAirforceImageUrl,
+  buildPollinationsImageUrl,
+  speakWithEnhancedBrowserTTS,
+  stopEnhancedBrowserTTS,
+} from './utils/speech';
+import { BrandPerspectiveHeader, RabbitLogo } from './components/RabbitLogo';
+import { MarkdownRenderer } from './components/MarkdownRenderer';
+import { FloatingInputPill } from './components/FloatingInputPill';
+import { GeneratedImageCard } from './components/GeneratedImageCard';
+import { SidebarDrawer } from './components/SidebarDrawer';
+import { AboutTabView } from './components/AboutTabView';
+import {
+  GoogleAuthModal,
+  IOSInstallModal,
+  MapNoticeModal,
+  PortalModal,
+  SettingsModal,
+  ShortcutsModal,
+} from './components/Modals';
+import {
+  deleteChatFromFirestore,
+  loadUserChatsFromFirestore,
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  subscribeToAuth,
+  syncChatSessionToFirestore,
+  upsertUserProfile,
+} from './firebase';
+
+const STORAGE_SESSIONS_KEY = 'rabbit_ai_sessions_v1';
+const STORAGE_ACTIVE_ID_KEY = 'rabbit_ai_active_session_v1';
+const STORAGE_THEME_KEY = 'rabbit_ai_theme';
+const STORAGE_FALLBACK_KEY = 'rabbit_ai_fallback_key';
+const STORAGE_MODEL_KEY = 'rabbit_ai_selected_model';
+const STORAGE_CUSTOM_MODEL_KEY = 'rabbit_ai_custom_model_id';
+const STORAGE_VOICE_KEY = 'rabbit_ai_voice';
+
+function createEmptySession(): ChatSession {
+  const now = Date.now();
+  return {
+    id: `chat_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    title: 'New Chat',
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+}
+
+function loadSessionsFromStorage(): ChatSession[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_SESSIONS_KEY);
+    if (!raw) return [createEmptySession()];
+    const parsed = JSON.parse(raw) as ChatSession[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // ignore corrupted local storage
+  }
+  return [createEmptySession()];
+}
+
+function sanitizeClientErrorMessage(raw: string): {
+  isNotFound: boolean;
+  message: string;
+} {
+  let clean = raw;
+  const jsonStart = raw.indexOf('{');
+  if (jsonStart !== -1) {
+    try {
+      const parsed = JSON.parse(raw.slice(jsonStart)) as {
+        error?: { code?: number; status?: string; message?: string };
+        code?: number;
+        status?: string;
+        message?: string;
+      };
+      const inner = parsed.error ?? parsed;
+      if (inner.message) clean = inner.message;
+      if (inner.code === 404 || inner.status === 'NOT_FOUND') {
+        return {
+          isNotFound: true,
+          message:
+            'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+        };
+      }
+    } catch {
+      clean = raw.slice(0, jsonStart).trim() || raw;
+    }
+  }
+
+  const lower = `${raw} ${clean}`.toLowerCase();
+  if (
+    /\b404\b/.test(lower) ||
+    lower.includes('not_found') ||
+    lower.includes('is no longer available') ||
+    lower.includes('not found for api version')
+  ) {
+    return {
+      isNotFound: true,
+      message:
+        'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+    };
+  }
+
+  const stripped = clean.replace(/\{[\s\S]*\}/g, '').trim();
+  return {
+    isNotFound: false,
+    message: stripped || 'Unable to connect to Rabbit AI. Please try again.',
+  };
+}
+
+const STARTER_PROMPTS = [
+  {
+    title: 'Explore a topic',
+    prompt: 'Explain how quantum computers work using simple everyday analogies.',
+  },
+  {
+    title: 'Write clean code',
+    prompt: 'Write a reusable TypeScript React hook for debounced search with cleanup.',
+  },
+  {
+    title: 'Brainstorm ideas',
+    prompt: 'Brainstorm 5 creative weekend project ideas I can build and launch quickly.',
+  },
+  {
+    title: 'Latest tech news',
+    prompt: 'What are the biggest breakthroughs in AI and space exploration recently?',
+  },
+];
+
+export default function App() {
+  const layout = useAdaptiveLayout();
+  const isOnline = useOnlineStatus();
+  const pwaInstall = usePWAInstall();
+
+  // Theme state (System + manual Light/Dark)
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_THEME_KEY) as ThemePreference | null;
+      return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'system';
+    } catch {
+      return 'system';
+    }
+  });
+
+  const [systemPrefersDark, setSystemPrefersDark] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : true
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const isDark =
+    themePreference === 'dark' || (themePreference === 'system' && systemPrefersDark);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, themePreference);
+    } catch {
+      // ignore
+    }
+  }, [isDark, themePreference]);
+
+  // Multi-Model Selection persisted in localStorage
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_MODEL_KEY);
+      if (saved && saved.trim()) {
+        return saved.trim();
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_GEMINI_MODEL;
+  });
+
+  const [customModelId, setCustomModelId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_CUSTOM_MODEL_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  const handleSelectModel = useCallback((modelId: string) => {
+    const clean = modelId.trim() || DEFAULT_GEMINI_MODEL;
+    setSelectedModel(clean);
+    try {
+      localStorage.setItem(STORAGE_MODEL_KEY, clean);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleChangeCustomModelId = useCallback((val: string) => {
+    setCustomModelId(val);
+    try {
+      localStorage.setItem(STORAGE_CUSTOM_MODEL_KEY, val);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Human Gemini Neural Voice persisted in localStorage
+  const [selectedVoice, setSelectedVoice] = useState<GeminiVoiceId>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_VOICE_KEY) as GeminiVoiceId | null;
+      if (saved && GEMINI_VOICE_PRESETS.some((v) => v.id === saved)) {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_GEMINI_VOICE;
+  });
+
+  const handleChangeVoice = useCallback((voice: GeminiVoiceId) => {
+    setSelectedVoice(voice);
+    try {
+      localStorage.setItem(STORAGE_VOICE_KEY, voice);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Server health & optional fallback key
+  const [hasServerKey, setHasServerKey] = useState(true);
+  const [fallbackApiKey, setFallbackApiKey] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_FALLBACK_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    fetch('/api/health')
+      .then((r) => r.json())
+      .then((d: { hasServerKey?: boolean }) => {
+        if (typeof d.hasServerKey === 'boolean') {
+          setHasServerKey(d.hasServerKey);
+        }
+      })
+      .catch(() => {
+        // ignore offline
+      });
+  }, []);
+
+  const handleChangeFallbackApiKey = (val: string) => {
+    setFallbackApiKey(val);
+    try {
+      localStorage.setItem(STORAGE_FALLBACK_KEY, val);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Sessions & Chat State
+  const [sessions, setSessions] = useState<ChatSession[]>(loadSessionsFromStorage);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    try {
+      const savedId = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
+      if (savedId) return savedId;
+    } catch {
+      // ignore
+    }
+    return '';
+  });
+
+  useEffect(() => {
+    if (!activeSessionId || !sessions.some((s) => s.id === activeSessionId)) {
+      setActiveSessionId(sessions[0]?.id ?? '');
+    }
+  }, [sessions, activeSessionId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(sessions));
+      if (activeSessionId) {
+        localStorage.setItem(STORAGE_ACTIVE_ID_KEY, activeSessionId);
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [sessions, activeSessionId]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0],
+    [sessions, activeSessionId]
+  );
+
+  // Firebase Google Auth & Cloud Sync State
+  const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+
+  const isOwner = useMemo(() => isOwnerEmail(authUser?.email), [authUser?.email]);
+
+  useEffect(() => {
+    const unsubscribe = subscribeToAuth(async (firebaseUser) => {
+      if (!firebaseUser) {
+        setAuthUser(null);
+        setSyncStatus(null);
+        return;
+      }
+
+      const profile: AuthUserProfile = {
+        uid: firebaseUser.uid,
+        displayName: firebaseUser.displayName || 'Rabbit User',
+        email: firebaseUser.email || '',
+        photoURL: firebaseUser.photoURL || '',
+      };
+      setAuthUser(profile);
+
+      try {
+        await upsertUserProfile(firebaseUser);
+        const cloudChats = await loadUserChatsFromFirestore(firebaseUser.uid);
+        if (cloudChats.length > 0) {
+          setSessions((prev) => {
+            const byId = new Map<string, ChatSession>();
+            for (const c of cloudChats) byId.set(c.id, c);
+            for (const l of prev) {
+              if (!byId.has(l.id) && l.messages.length > 0) {
+                byId.set(l.id, l);
+              }
+            }
+            const merged = Array.from(byId.values()).sort(
+              (a, b) => b.updatedAt - a.updatedAt
+            );
+            return merged.length > 0 ? merged : [createEmptySession()];
+          });
+        }
+        setSyncStatus('Synced with Google Cloud');
+      } catch (err) {
+        console.warn('Cloud sync warning:', err);
+        setSyncStatus('Signed in (local backup active)');
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleGoogleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthError(null);
+    try {
+      await signInWithGoogleAccount();
+      setAuthModalOpen(false);
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to sign in with Google right now.';
+      if (message.includes('popup-closed-by-user')) {
+        setAuthError('Sign-in popup was closed before completing.');
+      } else {
+        setAuthError(message);
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignOut = async () => {
+    try {
+      await signOutGoogleAccount();
+      setAuthUser(null);
+      setAuthModalOpen(false);
+    } catch (err) {
+      console.error('Sign out failed:', err);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!authUser) return;
+    setSyncStatus('Syncing...');
+    try {
+      for (const session of sessions) {
+        if (session.messages.length > 0) {
+          await syncChatSessionToFirestore(authUser.uid, session);
+        }
+      }
+      setSyncStatus(`Synced ${sessions.filter((s) => s.messages.length > 0).length} chat(s)`);
+    } catch {
+      setSyncStatus('Sync failed — local copy saved');
+    }
+  };
+
+  // UI Controls & Tabs State
+  const [activeTab, setActiveTab] = useState<'chat' | 'about'>('chat');
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'model' | null>(null);
+  const [portalOpen, setPortalOpen] = useState(false);
+  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [mapNoticeOpen, setMapNoticeOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+
+  const openModelSettings = useCallback(() => {
+    setSettingsFocusSection('model');
+    setSettingsOpen(true);
+  }, []);
+
+  const openGeneralSettings = useCallback(() => {
+    setSettingsFocusSection(null);
+    setSettingsOpen(true);
+  }, []);
+
+  // Composer, Image Mode, Streaming & Neural Audio State
+  const [inputValue, setInputValue] = useState('');
+  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  const [useSearch, setUseSearch] = useState(true);
+  const [createImageMode, setCreateImageMode] = useState(false);
+  const [creatingImageMsgId, setCreatingImageMsgId] = useState<string | null>(null);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [sendRippleTick, setSendRippleTick] = useState(0);
+
+  const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
+  const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
+  const [audioErrorNotice, setAudioErrorNotice] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const audioCacheRef = useRef<Map<string, string>>(new Map());
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const chatScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const lastSmoothScrollAtRef = useRef<number>(0);
+
+  const stopAudioPlayback = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    stopEnhancedBrowserTTS();
+    setPlayingMsgId(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.src = '';
+        audioRef.current = null;
+      }
+      stopEnhancedBrowserTTS();
+    };
+  }, []);
+
+  const scrollToBottom = useCallback((smooth = true, force = false) => {
+    const container = chatScrollContainerRef.current;
+    if (!container) return;
+
+    const now = Date.now();
+    if (!force && smooth && now - lastSmoothScrollAtRef.current < 90) {
+      return;
+    }
+    lastSmoothScrollAtRef.current = now;
+
+    requestAnimationFrame(() => {
+      const el = chatScrollContainerRef.current;
+      if (!el) return;
+      el.scrollTo({
+        top: el.scrollHeight,
+        behavior: smooth ? 'smooth' : 'auto',
+      });
+    });
+  }, []);
+
+  const lastMessage = activeSession?.messages[activeSession.messages.length - 1];
+  const lastMessageContent = lastMessage?.content ?? '';
+  const lastMessageImagesCount = lastMessage?.generatedImages?.length ?? 0;
+
+  useEffect(() => {
+    if (activeTab === 'chat' && (activeSession?.messages.length ?? 0) > 0) {
+      scrollToBottom(true, !isStreaming);
+    }
+  }, [
+    activeSession?.messages.length,
+    lastMessageContent,
+    lastMessageImagesCount,
+    isStreaming,
+    activeTab,
+    scrollToBottom,
+  ]);
+
+  const handleNewChat = useCallback(() => {
+    stopAudioPlayback();
+    setActiveTab('chat');
+    if (activeSession && activeSession.messages.length === 0) {
+      return;
+    }
+    const fresh = createEmptySession();
+    setSessions((prev) => [fresh, ...prev]);
+    setActiveSessionId(fresh.id);
+    setInputValue('');
+    setAttachments([]);
+    setCreateImageMode(false);
+  }, [activeSession, stopAudioPlayback]);
+
+  // Handle PWA Start Menu / Launcher Shortcuts (?action=new-chat / ?action=apk-portal)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get('action');
+    if (action === 'new-chat') {
+      handleNewChat();
+      window.history.replaceState({}, '', '/');
+    } else if (action === 'apk-portal') {
+      setPortalOpen(true);
+      window.history.replaceState({}, '', '/');
+    }
+  }, [handleNewChat]);
+
+  const cycleThemeQuick = useCallback(() => {
+    setThemePreference(isDark ? 'light' : 'dark');
+  }, [isDark]);
+
+  // Full Windows & Desktop Keyboard Shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (e.key === 'Escape') {
+        setSettingsOpen(false);
+        setPortalOpen(false);
+        setIosGuideOpen(false);
+        setShortcutsOpen(false);
+        setMapNoticeOpen(false);
+        setAuthModalOpen(false);
+        setMobileDrawerOpen(false);
+        return;
+      }
+
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === 'k' || key === 'n') {
+        e.preventDefault();
+        handleNewChat();
+      } else if (key === 'b') {
+        e.preventDefault();
+        if (layout.mode === 'desktop') {
+          setDesktopSidebarOpen((prev) => !prev);
+        } else {
+          setMobileDrawerOpen((prev) => !prev);
+        }
+      } else if (key === 'm') {
+        e.preventDefault();
+        setMapNoticeOpen((prev) => !prev);
+      } else if (e.shiftKey && key === 'l') {
+        e.preventDefault();
+        cycleThemeQuick();
+      } else if (key === '/') {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleNewChat, cycleThemeQuick, layout.mode]);
+
+  const sendMessage = useCallback(
+    async (overridePrompt?: string) => {
+      const textToSend = (overridePrompt ?? inputValue).trim();
+      const currentAttachments = overridePrompt ? [] : attachments;
+      const shouldGenerateImage =
+        (overridePrompt ? false : createImageMode) || isImageGenerationPrompt(textToSend);
+
+      if ((!textToSend && currentAttachments.length === 0) || isStreaming || !activeSession) {
+        return;
+      }
+
+      stopAudioPlayback();
+      setActiveTab('chat');
+      setSendRippleTick((t) => t + 1);
+
+      const targetSessionId = activeSession.id;
+      const userMsg: ChatMessage = {
+        id: `msg_${Date.now()}_u`,
+        role: 'user',
+        content: textToSend,
+        createdAt: Date.now(),
+        attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+      };
+
+      const assistantMsgId = `msg_${Date.now()}_a`;
+      const assistantPlaceholder: ChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        createdAt: Date.now(),
+      };
+
+      const updatedMessages = [...activeSession.messages, userMsg];
+      const nextTitle =
+        activeSession.messages.length === 0
+          ? (textToSend || currentAttachments[0]?.name || 'New Chat').slice(0, 42)
+          : activeSession.title;
+
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === targetSessionId
+            ? {
+                ...s,
+                title: nextTitle,
+                updatedAt: Date.now(),
+                messages: [...updatedMessages, assistantPlaceholder],
+              }
+            : s
+        )
+      );
+
+      if (!overridePrompt) {
+        setInputValue('');
+        setAttachments([]);
+        setCreateImageMode(false);
+      }
+      setIsStreaming(true);
+      if (shouldGenerateImage) {
+        setCreatingImageMsgId(assistantMsgId);
+      }
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      let finalAssistantText = '';
+
+      class ChatStreamError extends Error {
+        code?: 'MODEL_NOT_FOUND' | 'GENERAL';
+        failedModel?: string;
+        constructor(
+          message: string,
+          code?: 'MODEL_NOT_FOUND' | 'GENERAL',
+          failedModel?: string
+        ) {
+          super(message);
+          this.code = code;
+          this.failedModel = failedModel;
+        }
+      }
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (!hasServerKey && fallbackApiKey.trim()) {
+          headers['x-gemini-api-key'] = fallbackApiKey.trim();
+        }
+
+        if (shouldGenerateImage) {
+          const imagePrompt =
+            textToSend || 'Create an artistic image based on the attached photo.';
+          const seed = Math.max(1, Date.now() % 2147483647);
+          let primaryUrl = buildPollinationsImageUrl(imagePrompt, seed, 'turbo');
+          let fallbackUrl = buildAirforceImageUrl(imagePrompt);
+          let captionText = `Generated image for "${imagePrompt}"`;
+          let modelLabel = 'Pollinations Turbo';
+
+          try {
+            const imgRes = await fetch('/api/image', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              signal: controller.signal,
+              body: JSON.stringify({ prompt: imagePrompt }),
+            });
+            if (imgRes.ok) {
+              const imgPayload = (await imgRes.json()) as {
+                imageDataUrl?: string;
+                fallbackUrl?: string;
+                caption?: string;
+                model?: string;
+              };
+              if (imgPayload.imageDataUrl) primaryUrl = imgPayload.imageDataUrl;
+              if (imgPayload.fallbackUrl) fallbackUrl = imgPayload.fallbackUrl;
+              if (imgPayload.caption) captionText = imgPayload.caption.trim();
+              if (imgPayload.model) modelLabel = imgPayload.model;
+            }
+          } catch (err) {
+            if (err instanceof DOMException && err.name === 'AbortError') {
+              throw err;
+            }
+            // Directly use keyless Pollinations URL if backend route is unreachable
+          }
+
+          const generatedImage = {
+            url: primaryUrl,
+            fallbackUrl,
+            mimeType: 'image/jpeg',
+            prompt: imagePrompt,
+            model: modelLabel,
+          };
+
+          setSessions((prev) =>
+            prev.map((s) =>
+              s.id === targetSessionId
+                ? {
+                    ...s,
+                    updatedAt: Date.now(),
+                    messages: s.messages.map((m) =>
+                      m.id === assistantMsgId
+                        ? {
+                            ...m,
+                            content: captionText,
+                            generatedImages: [generatedImage],
+                          }
+                        : m
+                    ),
+                  }
+                : s
+            )
+          );
+
+          if (authUser) {
+            const completedSession: ChatSession = {
+              id: targetSessionId,
+              title: nextTitle,
+              createdAt: activeSession.createdAt,
+              updatedAt: Date.now(),
+              messages: [
+                ...updatedMessages,
+                {
+                  ...assistantPlaceholder,
+                  content: captionText,
+                  generatedImages: [generatedImage],
+                },
+              ],
+            };
+            syncChatSessionToFirestore(authUser.uid, completedSession).catch((err) =>
+              console.warn('Firestore chat sync skipped:', err)
+            );
+          }
+          return;
+        }
+
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            messages: updatedMessages
+              .filter((m) => !m.isError)
+              .map((m) => ({
+                role: m.role,
+                content: m.content,
+                attachments: m.attachments?.map((a) => ({
+                  name: a.name,
+                  mimeType: a.mimeType,
+                  data: a.data,
+                  kind: a.kind,
+                  textContent: a.textContent,
+                })),
+              })),
+            model: selectedModel,
+            useSearch,
+          }),
+        });
+
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            code?: string;
+            model?: string;
+          };
+          const sanitized = sanitizeClientErrorMessage(
+            errPayload.error || `Request failed (${res.status})`
+          );
+          const isNotFound =
+            res.status === 404 ||
+            errPayload.code === 'MODEL_NOT_FOUND' ||
+            sanitized.isNotFound;
+          throw new ChatStreamError(
+            sanitized.message,
+            isNotFound ? 'MODEL_NOT_FOUND' : 'GENERAL',
+            errPayload.model || selectedModel
+          );
+        }
+
+        const reader = res.body?.getReader();
+        if (!reader) {
+          throw new ChatStreamError('Streaming response unavailable.', 'GENERAL');
+        }
+
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let collectedSources: GroundingSource[] = [];
+
+        const processFrame = (frame: string) => {
+          const lines = frame.split(/\r?\n/);
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr) continue;
+
+            const evt = JSON.parse(jsonStr) as {
+              type: string;
+              text?: string;
+              sources?: GroundingSource[];
+              message?: string;
+              code?: string;
+              model?: string;
+            };
+
+            if (evt.type === 'delta' && evt.text) {
+              finalAssistantText += evt.text;
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        updatedAt: Date.now(),
+                        messages: s.messages.map((m) =>
+                          m.id === assistantMsgId ? { ...m, content: finalAssistantText } : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
+              collectedSources = evt.sources;
+              setSessions((prev) =>
+                prev.map((s) =>
+                  s.id === targetSessionId
+                    ? {
+                        ...s,
+                        messages: s.messages.map((m) =>
+                          m.id === assistantMsgId ? { ...m, sources: collectedSources } : m
+                        ),
+                      }
+                    : s
+                )
+              );
+            } else if (evt.type === 'error') {
+              const sanitized = sanitizeClientErrorMessage(
+                evt.message || 'Unable to complete your request.'
+              );
+              const isNotFound =
+                evt.code === 'MODEL_NOT_FOUND' || sanitized.isNotFound;
+              throw new ChatStreamError(
+                sanitized.message,
+                isNotFound ? 'MODEL_NOT_FOUND' : 'GENERAL',
+                evt.model || selectedModel
+              );
+            }
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+
+          for (const frame of frames) {
+            if (frame.trim()) processFrame(frame);
+          }
+        }
+
+        if (buffer.trim()) {
+          processFrame(buffer);
+        }
+
+        if (!finalAssistantText) {
+          throw new ChatStreamError(
+            'No response text was returned. Please try again.',
+            'GENERAL'
+          );
+        }
+
+        // Sync completed turn to Firestore if signed in
+        if (authUser) {
+          const completedSession: ChatSession = {
+            id: targetSessionId,
+            title: nextTitle,
+            createdAt: activeSession.createdAt,
+            updatedAt: Date.now(),
+            messages: [
+              ...updatedMessages,
+              {
+                ...assistantPlaceholder,
+                content: finalAssistantText,
+              },
+            ],
+          };
+          syncChatSessionToFirestore(authUser.uid, completedSession).catch((err) =>
+            console.warn('Firestore chat sync skipped:', err)
+          );
+        }
+      } catch (err: unknown) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        const rawErr =
+          err instanceof Error ? err.message : 'Unable to connect to Rabbit AI server.';
+        const sanitized = sanitizeClientErrorMessage(rawErr);
+        const errorCode =
+          err instanceof ChatStreamError && err.code === 'MODEL_NOT_FOUND'
+            ? 'MODEL_NOT_FOUND'
+            : sanitized.isNotFound
+              ? 'MODEL_NOT_FOUND'
+              : 'GENERAL';
+        const failedModel =
+          err instanceof ChatStreamError ? err.failedModel : selectedModel;
+
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          content: sanitized.message,
+                          isError: true,
+                          errorCode,
+                          failedModel,
+                        }
+                      : m
+                  ),
+                }
+              : s
+          )
+        );
+      } finally {
+        setIsStreaming(false);
+        setCreatingImageMsgId(null);
+        abortControllerRef.current = null;
+      }
+    },
+    [
+      inputValue,
+      attachments,
+      createImageMode,
+      isStreaming,
+      activeSession,
+      selectedModel,
+      useSearch,
+      hasServerKey,
+      fallbackApiKey,
+      authUser,
+      stopAudioPlayback,
+    ]
+  );
+
+  const handleStopStreaming = () => {
+    abortControllerRef.current?.abort();
+    setIsStreaming(false);
+    setCreatingImageMsgId(null);
+  };
+
+  const handleRegenerateLast = async () => {
+    if (!activeSession || isStreaming || activeSession.messages.length < 2) return;
+    const lastMsg = activeSession.messages[activeSession.messages.length - 1];
+    if (lastMsg.role !== 'assistant') return;
+    const prevUserMsg = activeSession.messages[activeSession.messages.length - 2];
+    if (prevUserMsg.role !== 'user') return;
+
+    stopAudioPlayback();
+    const trimmedHistory = activeSession.messages.slice(0, -1);
+    setSessions((prev) =>
+      prev.map((s) =>
+        s.id === activeSession.id ? { ...s, messages: trimmedHistory } : s
+      )
+    );
+    window.setTimeout(() => {
+      void sendMessage(prevUserMsg.content);
+    }, 30);
+  };
+
+  const voice = useVoiceAndWakeWord({
+    onDictationText: (text) => setInputValue(text),
+    onWakeCommand: (commandText) => {
+      setInputValue(commandText);
+      void sendMessage(commandText);
+    },
+  });
+
+  const handleAddFiles = async (fileList: FileList | null) => {
+    if (!fileList) return;
+    const added: ChatAttachment[] = [];
+
+    for (const file of Array.from(fileList).slice(0, 4)) {
+      const id = `att_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      if (file.type.startsWith('image/')) {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.split(',')[1] || '';
+        added.push({
+          id,
+          name: file.name,
+          mimeType: file.type,
+          size: file.size,
+          kind: 'image',
+          data: base64,
+          previewUrl: dataUrl,
+        });
+      } else if (file.type === 'application/pdf') {
+        const dataUrl = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+        const base64 = dataUrl.split(',')[1] || '';
+        added.push({
+          id,
+          name: file.name,
+          mimeType: 'application/pdf',
+          size: file.size,
+          kind: 'document',
+          data: base64,
+        });
+      } else {
+        const textContent = await file.text();
+        added.push({
+          id,
+          name: file.name,
+          mimeType: file.type || 'text/plain',
+          size: file.size,
+          kind: 'text',
+          data: '',
+          textContent,
+        });
+      }
+    }
+
+    setAttachments((prev) => [...prev, ...added].slice(0, 5));
+  };
+
+  const handleDeleteSession = (id: string) => {
+    if (authUser) {
+      deleteChatFromFirestore(authUser.uid, id).catch(() => {
+        // ignore cloud delete failure
+      });
+    }
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== id);
+      if (remaining.length === 0) {
+        const fresh = createEmptySession();
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeSessionId) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  const handleImportSessions = (imported: ChatSession[]) => {
+    setSessions((prev) => {
+      const byId = new Map<string, ChatSession>();
+      for (const s of prev) byId.set(s.id, s);
+      for (const s of imported) byId.set(s.id, s);
+      const merged = Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+      if (merged.length > 0) setActiveSessionId(merged[0].id);
+      return merged;
+    });
+  };
+
+  const handleClearAllChats = () => {
+    const fresh = createEmptySession();
+    setSessions([fresh]);
+    setActiveSessionId(fresh.id);
+  };
+
+  const handleCopyMessage = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(id);
+      window.setTimeout(() => setCopiedMsgId(null), 1800);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDownloadGeneratedImage = useCallback(
+    async (imageUrl: string, fallbackUrl?: string) => {
+      const filename = `rabbit-ai-${Date.now()}.jpg`;
+      const tryBlobDownload = async (src: string) => {
+        const response = await fetch(src);
+        if (!response.ok) throw new Error('Download failed');
+        const blob = await response.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+      };
+
+      try {
+        await tryBlobDownload(imageUrl);
+      } catch {
+        if (fallbackUrl) {
+          try {
+            await tryBlobDownload(fallbackUrl);
+            return;
+          } catch {
+            // fall through to anchor download
+          }
+        }
+        const link = document.createElement('a');
+        link.href = imageUrl;
+        link.download = filename;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      }
+    },
+    []
+  );
+
+  const handleToggleSpeak = useCallback(
+    async (msgId: string, text: string) => {
+      if (playingMsgId === msgId) {
+        stopAudioPlayback();
+        return;
+      }
+
+      stopAudioPlayback();
+      setAudioErrorNotice(null);
+
+      const fallbackToDeviceSpeech = async () => {
+        setPlayingMsgId(msgId);
+        const started = await speakWithEnhancedBrowserTTS(text, selectedVoice, {
+          onStart: () => setPlayingMsgId(msgId),
+          onEnd: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
+          onError: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
+        });
+        if (!started) {
+          setPlayingMsgId(null);
+          setAudioErrorNotice('Voice playback is not supported in this browser.');
+        }
+      };
+
+      const cacheKey = `${msgId}:${selectedVoice}`;
+      let audioDataUrl = audioCacheRef.current.get(cacheKey);
+
+      if (!audioDataUrl) {
+        setLoadingAudioMsgId(msgId);
+        try {
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+          };
+          if (!hasServerKey && fallbackApiKey.trim()) {
+            headers['x-gemini-api-key'] = fallbackApiKey.trim();
+          }
+
+          const res = await fetch('/api/tts', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              text,
+              voice: selectedVoice,
+            }),
+          });
+
+          const data = (await res.json().catch(() => ({}))) as {
+            audioDataUrl?: string | null;
+            fallbackToBrowserTTS?: boolean;
+          };
+
+          if (res.ok && data.audioDataUrl && !data.fallbackToBrowserTTS) {
+            audioDataUrl = data.audioDataUrl;
+            audioCacheRef.current.set(cacheKey, audioDataUrl);
+          }
+        } catch {
+          // Fall back seamlessly to enhanced browser speechSynthesis
+        } finally {
+          setLoadingAudioMsgId((cur) => (cur === msgId ? null : cur));
+        }
+      }
+
+      if (!audioDataUrl) {
+        await fallbackToDeviceSpeech();
+        return;
+      }
+
+      try {
+        const audio = new Audio(audioDataUrl);
+        audioRef.current = audio;
+        audio.onended = () => {
+          if (audioRef.current === audio) {
+            audioRef.current = null;
+            setPlayingMsgId(null);
+          }
+        };
+        audio.onerror = () => {
+          if (audioRef.current === audio) {
+            audioRef.current = null;
+          }
+          void fallbackToDeviceSpeech();
+        };
+        await audio.play();
+        setPlayingMsgId(msgId);
+      } catch {
+        if (audioRef.current) {
+          audioRef.current.pause();
+          audioRef.current = null;
+        }
+        await fallbackToDeviceSpeech();
+      }
+    },
+    [playingMsgId, selectedVoice, hasServerKey, fallbackApiKey, stopAudioPlayback]
+  );
+
+  const messages = activeSession?.messages ?? [];
+  const isSplitCluster = layout.mode === 'split-cluster';
+  const isDesktop = layout.mode === 'desktop';
+  const isMobilePortrait = layout.mode === 'mobile-portrait';
+
+  // Reusable Chat Workspace Column (100% Full-Bleed behind top controls and bottom pill)
+  const chatWorkspace = (
+    <div className="flex-1 min-w-0 min-h-0 h-full relative overflow-hidden">
+      {/* Full-Bleed Scrollable Message Feed (scrolls behind header and bottom pill) */}
+      <div
+        ref={chatScrollContainerRef}
+        className="w-full h-full overflow-y-auto px-3 sm:px-5"
+      >
+        <div
+          style={{ paddingBottom: '110px' }}
+          className={`max-w-[740px] mx-auto w-full min-h-full flex flex-col ${
+            isSplitCluster ? 'pt-14' : 'pt-16 sm:pt-18'
+          }`}
+        >
+          {messages.length === 0 ? (
+            <div
+              className={`flex-1 flex flex-col items-center justify-center text-center px-2 ${
+                layout.isLandscapePhone ? 'py-2' : 'py-6'
+              }`}
+            >
+              <RabbitLogo
+                size={layout.isLandscapePhone ? 38 : 48}
+                isThinking
+                className="mb-3"
+              />
+
+              <h1
+                className={`font-display font-semibold tracking-tight text-neutral-950 dark:text-white glass-text-reveal ${
+                  layout.isLandscapePhone ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
+                }`}
+              >
+                Hello, I&apos;m Rabbit AI
+              </h1>
+
+              <p className="mt-1.5 text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 max-w-md glass-text-reveal">
+                Created by Mahmoud · Powered by ZynxOS 3 · {getModelDisplayName(selectedModel)}
+              </p>
+
+              {/* Starter Suggestions on Desktop / Large Tablets */}
+              {!isMobilePortrait && !layout.isLandscapePhone && (
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl text-left">
+                  {STARTER_PROMPTS.map((item) => (
+                    <button
+                      key={item.title}
+                      type="button"
+                      onClick={() => void sendMessage(item.prompt)}
+                      className="spring-tap p-3 rounded-2xl liquid-glass hover:bg-white/80 dark:hover:bg-white/[0.08] text-left min-h-[40px]"
+                    >
+                      <div className="text-[11px] font-semibold text-neutral-900 dark:text-neutral-100 mb-0.5">
+                        {item.title}
+                      </div>
+                      <div className="text-[11px] text-neutral-600 dark:text-neutral-400 line-clamp-2">
+                        {item.prompt}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4 pb-2">
+              {messages.map((msg, idx) => {
+                const isLastAssistant =
+                  msg.role === 'assistant' && idx === messages.length - 1;
+                const isCurrentlyStreaming = isLastAssistant && isStreaming;
+                const isPlayingThis = playingMsgId === msg.id;
+                const isLoadingAudioThis = loadingAudioMsgId === msg.id;
+
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end glass-text-reveal">
+                      <div className="max-w-[84%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 bg-[#E4E7EC] dark:bg-[#131314] text-neutral-950 dark:text-neutral-50 space-y-2">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.attachments.map((att) =>
+                              att.kind === 'image' && att.previewUrl ? (
+                                <img
+                                  key={att.id}
+                                  src={att.previewUrl}
+                                  alt={att.name}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-36 rounded-xl object-cover"
+                                />
+                              ) : (
+                                <div
+                                  key={att.id}
+                                  className="px-2 py-1 rounded-lg bg-black/5 dark:bg-white/10 text-[11px] flex items-center gap-1.5"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span className="truncate max-w-[140px]">{att.name}</span>
+                                </div>
+                              )
+                            )}
+                          </div>
+                        )}
+                        {msg.content && (
+                          <div className="text-[13.5px] sm:text-sm whitespace-pre-wrap leading-relaxed">
+                            {msg.content}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Clean Error 404! Card (never raw JSON)
+                if (msg.isError && msg.errorCode === 'MODEL_NOT_FOUND') {
+                  return (
+                    <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3 bg-transparent">
+                      <div className="shrink-0 mt-0.5">
+                        <RabbitLogo size={22} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="max-w-sm rounded-2xl liquid-glass p-3.5 space-y-2.5 glass-text-reveal">
+                          <div className="flex items-center gap-2">
+                            <div className="w-7 h-7 rounded-xl bg-black/[0.07] dark:bg-white/[0.10] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                            </div>
+                            <div className="font-display text-sm font-semibold text-neutral-950 dark:text-white">
+                              Error 404!
+                            </div>
+                          </div>
+
+                          <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
+                            This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={openModelSettings}
+                              className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold inline-flex items-center gap-1.5 hover:opacity-90"
+                            >
+                              <SlidersHorizontal className="w-3 h-3" />
+                              <span>Switch Model</span>
+                            </button>
+
+                            {isLastAssistant && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRegenerateLast()}
+                                className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Retry</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                // Clean General Error Card (never raw JSON)
+                if (msg.isError) {
+                  return (
+                    <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3 bg-transparent">
+                      <div className="shrink-0 mt-0.5">
+                        <RabbitLogo size={22} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="max-w-sm rounded-2xl liquid-glass p-3.5 space-y-2 glass-text-reveal">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-white">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>Unable to respond</span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
+                            {msg.content}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            {isLastAssistant && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRegenerateLast()}
+                                className="spring-tap min-h-[32px] px-3 py-1 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-medium inline-flex items-center gap-1.5"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Try Again</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={openModelSettings}
+                              className="spring-tap min-h-[32px] px-2.5 py-1 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200"
+                            >
+                              Switch Model
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3 bg-transparent">
+                    <div className="shrink-0 mt-0.5">
+                      <RabbitLogo size={22} isThinking={isCurrentlyStreaming} />
+                    </div>
+
+                    <div className="flex-1 min-w-0 space-y-1.5 bg-transparent">
+                      {/* Generated AI Image Card (Free Unlimited Pollinations Flux + Turbo Fallback) */}
+                      {msg.generatedImages && msg.generatedImages.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {msg.generatedImages.map((img, imgIdx) => (
+                            <GeneratedImageCard
+                              key={`${msg.id}_img_${imgIdx}`}
+                              img={img}
+                              onDownload={(url, fallbackUrl) =>
+                                void handleDownloadGeneratedImage(url, fallbackUrl)
+                              }
+                              onImageLoaded={() => scrollToBottom(true, true)}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {msg.content ? (
+                        <MarkdownRenderer content={msg.content} animateReveal />
+                      ) : (
+                        <div className="py-1 flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+                          <span className="inline-block w-20 h-2.5 rounded-full bg-neutral-300/70 dark:bg-white/10 water-ripple-overlay water-ripple-active" />
+                          <span>
+                            {creatingImageMsgId === msg.id ? 'Creating image...' : 'Thinking...'}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Grounded Search Sources */}
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="pt-0.5 flex flex-wrap gap-1.5">
+                          {msg.sources.map((src) => {
+                            let host = src.url;
+                            try {
+                              host = new URL(src.url).hostname;
+                            } catch {
+                              // keep raw url
+                            }
+                            return (
+                              <a
+                                key={src.url}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="spring-tap inline-flex items-center gap-1 px-2 py-0.5 rounded-lg liquid-glass text-[11px] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white"
+                              >
+                                <span className="truncate max-w-[180px]">
+                                  {src.title || host}
+                                </span>
+                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                              </a>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Message Actions: Copy + Speaker (Gemini Neural Voice) + Regenerate */}
+                      {msg.content && !isCurrentlyStreaming && (
+                        <div className="flex items-center gap-1 pt-0.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyMessage(msg.id, msg.content)}
+                            aria-label="Copy response"
+                            className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
+                          >
+                            {copiedMsgId === msg.id ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <Copy className="w-3 h-3" />
+                            )}
+                            <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleSpeak(msg.id, msg.content)}
+                            disabled={isLoadingAudioThis}
+                            title={
+                              isPlayingThis
+                                ? 'Stop voice playback'
+                                : `Read aloud with ${selectedVoice}`
+                            }
+                            aria-label={isPlayingThis ? 'Stop voice playback' : 'Read aloud'}
+                            className={`spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 ${
+                              isPlayingThis
+                                ? 'bg-neutral-900 text-white dark:bg-white dark:text-black font-medium'
+                                : 'text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white'
+                            }`}
+                          >
+                            {isLoadingAudioThis ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : isPlayingThis ? (
+                              <Square className="w-2.5 h-2.5 fill-current" />
+                            ) : (
+                              <Volume2 className="w-3 h-3" />
+                            )}
+                            <span>
+                              {isLoadingAudioThis
+                                ? 'Loading...'
+                                : isPlayingThis
+                                  ? 'Stop'
+                                  : 'Listen'}
+                            </span>
+                          </button>
+
+                          {isLastAssistant && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRegenerateLast()}
+                              aria-label="Regenerate response"
+                              className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Regenerate</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              <div ref={messagesEndRef} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Upward Water-Ripple Wave Animation triggered on every Send */}
+      {sendRippleTick > 0 && (
+        <div
+          key={sendRippleTick}
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 w-[84%] max-w-[720px] h-24 rounded-full send-wave-ripple z-20"
+          style={{
+            background:
+              'radial-gradient(ellipse at bottom, rgba(45, 212, 191, 0.20) 0%, rgba(168, 85, 247, 0.13) 45%, transparent 75%)',
+            filter: 'blur(14px)',
+          }}
+        />
+      )}
+
+      {/* Voice / Audio Notice Toast floating cleanly above pill */}
+      {(voice.voiceError || audioErrorNotice) && (
+        <div className="pointer-events-none absolute bottom-16 left-0 right-0 z-30 px-4">
+          <div className="pointer-events-auto max-w-md mx-auto px-3 py-1.5 rounded-2xl liquid-glass-strong text-[11px] text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-2">
+            <span className="truncate">{voice.voiceError || audioErrorNotice}</span>
+            <button
+              type="button"
+              onClick={() => {
+                voice.clearVoiceError();
+                setAudioErrorNotice(null);
+              }}
+              className="font-medium underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Zero-Surroundings Bottom Floating Pill (100% transparent wrapper, no fade/blur bar) */}
+      <div
+        className={`pointer-events-none absolute bottom-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 ${
+          isSplitCluster ? 'pb-2.5 pt-1' : 'pb-safe pt-1'
+        }`}
+      >
+        <FloatingInputPill
+          value={inputValue}
+          onChange={setInputValue}
+          onSend={() => void sendMessage()}
+          onStop={handleStopStreaming}
+          isStreaming={isStreaming}
+          attachments={attachments}
+          onAddFiles={(files) => void handleAddFiles(files)}
+          onRemoveAttachment={(id) =>
+            setAttachments((prev) => prev.filter((a) => a.id !== id))
+          }
+          useSearch={useSearch}
+          onToggleSearch={() => setUseSearch((prev) => !prev)}
+          createImageMode={createImageMode}
+          onToggleCreateImageMode={() => setCreateImageMode((prev) => !prev)}
+          isDictating={voice.isDictating}
+          onToggleDictation={voice.toggleDictation}
+          wakeWordEnabled={voice.wakeWordEnabled}
+          wakeStatus={voice.wakeStatus}
+          onToggleWakeWord={voice.toggleWakeWord}
+          onOpenMapNotice={() => setMapNoticeOpen(true)}
+          selectedModel={selectedModel}
+          onSelectModel={handleSelectModel}
+          onOpenModelSettings={openModelSettings}
+          compact={isSplitCluster}
+        />
+      </div>
+    </div>
+  );
+
+  // Split-Cluster Right Quick Menu & Controls Pane (Tilted Phone Landscape & Tablets/Foldables)
+  const splitClusterToolsPane = (
+    <div className="h-full min-h-0 flex flex-col justify-between gap-2 p-2.5 rounded-2xl liquid-glass overflow-y-auto">
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleNewChat}
+            className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>New Chat</span>
+          </button>
+          <button
+            type="button"
+            onClick={openGeneralSettings}
+            className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-medium flex items-center justify-center gap-1.5"
+          >
+            <SettingsIcon className="w-3.5 h-3.5" />
+            <span>Settings</span>
+          </button>
+        </div>
+
+        {/* Google Sign-In / Profile in Split Menu */}
+        <button
+          type="button"
+          onClick={() => setAuthModalOpen(true)}
+          className="spring-tap w-full min-h-[36px] px-2.5 rounded-xl bg-white/75 dark:bg-white/[0.08] text-xs font-medium flex items-center justify-between gap-2"
+        >
+          {authUser ? (
+            <span className="flex items-center gap-2 min-w-0">
+              {authUser.photoURL && (
+                <img
+                  src={authUser.photoURL}
+                  alt={authUser.displayName}
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover shrink-0"
+                />
+              )}
+              <span className="truncate">{authUser.displayName}</span>
+              {isOwner && (
+                <span className="shrink-0 text-[10px] font-semibold text-teal-600 dark:text-teal-300">
+                  | Owner
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="flex items-center gap-2">
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Sign in with Google</span>
+            </span>
+          )}
+          <span className="text-[10px] text-neutral-500 dark:text-neutral-400 shrink-0">
+            {authUser ? 'Synced' : 'Account'}
+          </span>
+        </button>
+
+        <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 px-1 pt-0.5">
+          Recent Conversations
+        </div>
+        <div className="space-y-0.5 max-h-[140px] overflow-y-auto">
+          {sessions.slice(0, 6).map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => {
+                stopAudioPlayback();
+                setActiveSessionId(s.id);
+                setActiveTab('chat');
+              }}
+              className={`spring-tap w-full min-h-[34px] px-2.5 py-1 rounded-xl text-left text-xs flex items-center gap-2 truncate ${
+                activeTab === 'chat' && s.id === activeSessionId
+                  ? 'bg-white/80 dark:bg-white/10 font-medium text-neutral-950 dark:text-white'
+                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+              <span className="truncate">{s.title}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1 pt-1.5 border-t border-black/[0.06] dark:border-white/[0.07]">
+        <button
+          type="button"
+          onClick={() => setPortalOpen(true)}
+          className="spring-tap w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-0.5 hover:bg-white/75 dark:hover:bg-white/[0.10]"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="w-6 h-6 rounded-lg bg-gradient-to-br from-teal-400/20 to-purple-500/25 flex items-center justify-center text-teal-600 dark:text-teal-300 shrink-0">
+              <Smartphone className="w-3.5 h-3.5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[11px] font-semibold text-neutral-950 dark:text-white truncate">
+                Get Rabbit AI for Android
+              </span>
+              <span className="block text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
+                ZynxOS News &amp; APK Portal
+              </span>
+            </span>
+          </span>
+          <ExternalLink className="w-3 h-3 shrink-0 text-neutral-400" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMapNoticeOpen(true)}
+          className="spring-tap w-full min-h-[34px] px-2.5 rounded-xl text-xs flex items-center justify-between gap-2 text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10"
+        >
+          <span className="flex items-center gap-2">
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>Map</span>
+          </span>
+          <span className="text-[10px] text-neutral-400">Android App</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPortalOpen(true)}
+          className="spring-tap w-full min-h-[34px] px-2.5 rounded-xl text-xs flex items-center gap-2 text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10"
+        >
+          <Newspaper className="w-3.5 h-3.5" />
+          <span className="truncate">Rabbit AI News &amp; APK Portal</span>
+        </button>
+        <div className="flex items-center justify-between px-2.5 py-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+          <span>ZynxOS 3 · V1.0.0</span>
+          <button
+            type="button"
+            onClick={() =>
+              setActiveTab((prev) => (prev === 'about' ? 'chat' : 'about'))
+            }
+            className="spring-tap flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white font-medium"
+          >
+            <Info className="w-3 h-3" />
+            <span>{activeTab === 'about' ? 'Back to Chat' : 'About App'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="w-full h-[100dvh] flex overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
+      {/* Offline Banner */}
+      {!isOnline && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-1.5">
+          <WifiOff className="w-3.5 h-3.5" />
+          <span>Offline Mode — Local chats available</span>
+        </div>
+      )}
+
+      {/* Desktop Collapsible Liquid Glass Sidebar */}
+      {isDesktop && (
+        <SidebarDrawer
+          isOpen={desktopSidebarOpen}
+          isMobileDrawer={false}
+          onClose={() => setDesktopSidebarOpen(false)}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          activeTab={activeTab}
+          onSelectSession={(id) => {
+            stopAudioPlayback();
+            setActiveSessionId(id);
+            setActiveTab('chat');
+          }}
+          onNewChat={handleNewChat}
+          onDeleteSession={handleDeleteSession}
+          onOpenSettings={openGeneralSettings}
+          onOpenAboutTab={() => setActiveTab('about')}
+          onOpenPortal={() => setPortalOpen(true)}
+          onOpenMapNotice={() => setMapNoticeOpen(true)}
+          authUser={authUser}
+          isOwner={isOwner}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+          onSignOut={() => void handleGoogleSignOut()}
+          pwaInstall={pwaInstall}
+          onOpenIOSGuide={() => setIosGuideOpen(true)}
+          isThinking={isStreaming}
+        />
+      )}
+
+      {/* Mobile Portrait Slide-Over Liquid Glass Drawer */}
+      {isMobilePortrait && (
+        <SidebarDrawer
+          isOpen={mobileDrawerOpen}
+          isMobileDrawer={true}
+          onClose={() => setMobileDrawerOpen(false)}
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          activeTab={activeTab}
+          onSelectSession={(id) => {
+            stopAudioPlayback();
+            setActiveSessionId(id);
+            setActiveTab('chat');
+          }}
+          onNewChat={handleNewChat}
+          onDeleteSession={handleDeleteSession}
+          onOpenSettings={openGeneralSettings}
+          onOpenAboutTab={() => setActiveTab('about')}
+          onOpenPortal={() => setPortalOpen(true)}
+          onOpenMapNotice={() => setMapNoticeOpen(true)}
+          authUser={authUser}
+          isOwner={isOwner}
+          onOpenAuthModal={() => setAuthModalOpen(true)}
+          onSignOut={() => void handleGoogleSignOut()}
+          pwaInstall={pwaInstall}
+          onOpenIOSGuide={() => setIosGuideOpen(true)}
+          isThinking={isStreaming}
+        />
+      )}
+
+      {/* Main Content Area — Full-Bleed with Transparent Floating Header */}
+      <div className="relative flex-1 min-w-0 min-h-0 h-full overflow-hidden">
+        {/* Transparent Top Header Overlay (messages scroll full-height behind buttons) */}
+        <header
+          className={`pointer-events-none absolute top-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 flex items-center justify-between gap-2 ${
+            isSplitCluster ? 'py-2' : 'pt-safe pb-1.5'
+          }`}
+        >
+          <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
+            {(isMobilePortrait || (isDesktop && !desktopSidebarOpen)) && (
+              <button
+                type="button"
+                onClick={() =>
+                  isDesktop
+                    ? setDesktopSidebarOpen(true)
+                    : setMobileDrawerOpen(true)
+                }
+                aria-label="Open navigation menu"
+                className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85 shrink-0"
+              >
+                {isDesktop ? (
+                  <PanelLeftOpen className="w-4 h-4" />
+                ) : (
+                  <Menu className="w-4 h-4" />
+                )}
+              </button>
+            )}
+
+            {/* Top-left Rabbit AI + ZynxOS 3 + optional | Owner Badge */}
+            {(!isDesktop || !desktopSidebarOpen) && (
+              <BrandPerspectiveHeader
+                isThinking={isStreaming}
+                compact={layout.isLandscapePhone}
+                isOwner={isOwner}
+              />
+            )}
+          </div>
+
+          {/* Right Menu Bar Controls */}
+          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+            {isMobilePortrait ? (
+              <div className="flex items-center gap-1">
+                {activeTab === 'about' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('chat')}
+                    aria-label="Back to Chat"
+                    className="spring-tap min-h-[36px] px-3 rounded-full liquid-glass text-xs font-medium text-neutral-900 dark:text-white"
+                  >
+                    Chat
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleNewChat}
+                  title="New Chat"
+                  aria-label="New Chat"
+                  className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <>
+                {!pwaInstall.isInstalled && pwaInstall.isInstallable && (
+                  <button
+                    type="button"
+                    onClick={() => void pwaInstall.install()}
+                    className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Install App</span>
+                  </button>
+                )}
+
+                {/* Tab Switcher: Chat / About App */}
+                <div className="flex items-center p-0.5 rounded-xl liquid-glass">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('chat')}
+                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                      activeTab === 'chat'
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                    }`}
+                  >
+                    <MessageSquare className="w-3 h-3" />
+                    <span>Chat</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('about')}
+                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                      activeTab === 'about'
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                    }`}
+                  >
+                    <Info className="w-3 h-3" />
+                    <span>About App</span>
+                  </button>
+                </div>
+
+                {isDesktop && (
+                  <button
+                    type="button"
+                    onClick={() => setShortcutsOpen(true)}
+                    title="Keyboard shortcuts (Ctrl + /)"
+                    aria-label="Keyboard shortcuts"
+                    className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={cycleThemeQuick}
+                  title={
+                    isDark
+                      ? 'Switch to Light Mode (Ctrl + Shift + L)'
+                      : 'Switch to Dark Mode (Ctrl + Shift + L)'
+                  }
+                  aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+                  className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                >
+                  {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                </button>
+
+                {/* Google Sign-In / Profile in Top Bar */}
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  title={authUser ? authUser.email : 'Sign in with Google'}
+                  aria-label={authUser ? 'Google Account' : 'Sign in with Google'}
+                  className="spring-tap min-h-[36px] px-2.5 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                >
+                  {authUser ? (
+                    <>
+                      {authUser.photoURL ? (
+                        <img
+                          src={authUser.photoURL}
+                          alt={authUser.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-5 h-5 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span className="w-5 h-5 rounded-full bg-neutral-900 text-white dark:bg-white dark:text-black flex items-center justify-center text-[10px] font-semibold">
+                          {authUser.displayName.charAt(0).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="hidden lg:inline max-w-[100px] truncate">
+                        {authUser.displayName}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <LogIn className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Sign in</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+          </div>
+        </header>
+
+        {/* Adaptive Full-Height Body */}
+        <main className="w-full h-full flex overflow-hidden">
+          {activeTab === 'about' ? (
+            <AboutTabView
+              onBackToChat={() => setActiveTab('chat')}
+              onOpenPortal={() => setPortalOpen(true)}
+            />
+          ) : isSplitCluster ? (
+            <div className="w-full h-full grid grid-cols-[1.28fr_1fr] gap-2 px-2 pb-2 min-h-0 overflow-hidden">
+              <div className="h-full min-h-0 rounded-2xl bg-white/30 dark:bg-[#131314]/45 overflow-hidden flex flex-col">
+                {chatWorkspace}
+              </div>
+              <div className="h-full min-h-0 pt-12 flex flex-col">
+                {splitClusterToolsPane}
+              </div>
+            </div>
+          ) : (
+            <div className="w-full h-full flex min-h-0 overflow-hidden">
+              {chatWorkspace}
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Modals */}
+      <SettingsModal
+        isOpen={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsFocusSection(null);
+        }}
+        focusSection={settingsFocusSection}
+        themePreference={themePreference}
+        onChangeTheme={setThemePreference}
+        selectedModel={selectedModel}
+        onChangeModel={handleSelectModel}
+        customModelId={customModelId}
+        onChangeCustomModelId={handleChangeCustomModelId}
+        selectedVoice={selectedVoice}
+        onChangeVoice={handleChangeVoice}
+        wakeWordEnabled={voice.wakeWordEnabled}
+        onToggleWakeWord={voice.toggleWakeWord}
+        sessions={sessions}
+        onImportSessions={handleImportSessions}
+        onClearAllChats={handleClearAllChats}
+        pwaInstall={pwaInstall}
+        onOpenIOSGuide={() => setIosGuideOpen(true)}
+        hasServerKey={hasServerKey}
+        fallbackApiKey={fallbackApiKey}
+        onChangeFallbackApiKey={handleChangeFallbackApiKey}
+      />
+
+      <MapNoticeModal
+        isOpen={mapNoticeOpen}
+        onClose={() => setMapNoticeOpen(false)}
+        onOpenPortal={() => setPortalOpen(true)}
+      />
+
+      <GoogleAuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        authUser={authUser}
+        isOwner={isOwner}
+        authLoading={authLoading}
+        authError={authError}
+        syncStatus={syncStatus}
+        onSignIn={() => void handleGoogleSignIn()}
+        onSignOut={() => void handleGoogleSignOut()}
+        onSyncNow={() => void handleSyncNow()}
+      />
+
+      <ShortcutsModal
+        isOpen={shortcutsOpen}
+        onClose={() => setShortcutsOpen(false)}
+      />
+
+      <PortalModal
+        isOpen={portalOpen}
+        onClose={() => setPortalOpen(false)}
+        pwaInstall={pwaInstall}
+      />
+
+      <IOSInstallModal isOpen={iosGuideOpen} onClose={() => setIosGuideOpen(false)} />
+    </div>
+  );
+}
