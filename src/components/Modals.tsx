@@ -5,6 +5,7 @@ import {
   Cpu,
   Download,
   ExternalLink,
+  Globe,
   KeyRound,
   Keyboard,
   LogOut,
@@ -13,6 +14,7 @@ import {
   Moon,
   Newspaper,
   RefreshCw,
+  Search,
   Share,
   Smartphone,
   Sun,
@@ -28,18 +30,26 @@ import {
   ZYNXOS_PORTAL_URL,
   type GeminiVoiceId,
 } from '../models';
+import {
+  ALL_LANGUAGES,
+  getLanguageOption,
+  type UITranslations,
+} from '../i18n';
 import { RabbitLogo } from './RabbitLogo';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
-  focusSection?: 'model' | null;
+  focusSection?: 'model' | 'language' | null;
   themePreference: ThemePreference;
   onChangeTheme: (pref: ThemePreference) => void;
   selectedModel: string;
   onChangeModel: (modelId: string) => void;
   customModelId: string;
   onChangeCustomModelId: (customId: string) => void;
+  selectedLanguage: string;
+  onChangeLanguage: (langCode: string) => void;
+  t: UITranslations;
   selectedVoice: GeminiVoiceId;
   onChangeVoice: (voice: GeminiVoiceId) => void;
   wakeWordEnabled: boolean;
@@ -69,6 +79,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeModel,
   customModelId,
   onChangeCustomModelId,
+  selectedLanguage,
+  onChangeLanguage,
+  t,
   selectedVoice,
   onChangeVoice,
   wakeWordEnabled,
@@ -84,8 +97,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelSectionRef = useRef<HTMLElement | null>(null);
+  const languageSectionRef = useRef<HTMLElement | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [languageSearch, setLanguageSearch] = useState('');
 
   const isPresetSelected = GEMINI_MODEL_PRESETS.some((p) => p.id === selectedModel);
   const [useCustomMode, setUseCustomMode] = useState(!isPresetSelected);
@@ -95,14 +110,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }, [selectedModel]);
 
   useEffect(() => {
-    if (isOpen && focusSection === 'model') {
+    if (!isOpen) {
+      setLanguageSearch('');
+      return;
+    }
+    if (focusSection === 'model') {
       window.setTimeout(() => {
         modelSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 90);
+    } else if (focusSection === 'language') {
+      window.setTimeout(() => {
+        languageSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 90);
     }
   }, [isOpen, focusSection]);
 
   if (!isOpen) return null;
+
+  const activeLanguageOption = getLanguageOption(selectedLanguage);
+  const queryText = languageSearch.trim().toLowerCase();
+  const filteredLanguages = queryText
+    ? ALL_LANGUAGES.filter(
+        (l) =>
+          l.nativeName.toLowerCase().includes(queryText) ||
+          l.englishName.toLowerCase().includes(queryText) ||
+          l.code.toLowerCase().includes(queryText)
+      )
+    : ALL_LANGUAGES;
 
   const handleExport = () => {
     const payload = {
@@ -161,36 +195,130 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       >
         <div className="flex items-center justify-between">
           <h2 id="settings-title" className="font-display text-lg font-semibold text-neutral-950 dark:text-white">
-            Settings
+            {t.settingsTitle}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close settings"
+            aria-label={t.close}
             className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
+        {/* All World Languages Selector (88 Languages) */}
+        <section
+          ref={languageSectionRef}
+          className={`space-y-2 rounded-2xl transition-colors ${
+            focusSection === 'language' ? 'p-2.5 -mx-2.5 bg-black/[0.04] dark:bg-white/[0.05]' : ''
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>{t.languageLabel}</span>
+            </div>
+            <span className="text-[10px] font-medium text-neutral-600 dark:text-neutral-300 truncate max-w-[175px]">
+              {activeLanguageOption.nativeName}
+            </span>
+          </div>
+          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+            {t.languageDesc}
+          </p>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={languageSearch}
+              onChange={(e) => setLanguageSearch(e.target.value)}
+              placeholder={t.searchLanguagesPlaceholder}
+              aria-label={t.searchLanguagesPlaceholder}
+              className="w-full min-h-[34px] pl-8 pr-7 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] text-xs text-neutral-950 dark:text-white placeholder:text-neutral-400 focus:outline-none"
+            />
+            {languageSearch && (
+              <button
+                type="button"
+                onClick={() => setLanguageSearch('')}
+                aria-label="Clear language search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-white"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="max-h-44 overflow-y-auto space-y-1 pr-0.5 rounded-xl">
+            {filteredLanguages.length === 0 ? (
+              <div className="px-3 py-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                {t.noLanguagesFound}
+              </div>
+            ) : (
+              filteredLanguages.map((lang) => {
+                const isSelected = activeLanguageOption.code === lang.code;
+                return (
+                  <button
+                    key={lang.code}
+                    type="button"
+                    onClick={() => onChangeLanguage(lang.code)}
+                    className={`spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left ${
+                      isSelected
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        : 'bg-black/[0.04] dark:bg-white/[0.05] text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="text-xs font-semibold truncate">{lang.nativeName}</span>
+                      {lang.nativeName !== lang.englishName && (
+                        <span
+                          className={`text-[10px] truncate ${
+                            isSelected
+                              ? 'text-neutral-300 dark:text-neutral-600'
+                              : 'text-neutral-500 dark:text-neutral-400'
+                          }`}
+                        >
+                          {lang.englishName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[9px] font-mono-code uppercase px-1 py-0.5 rounded ${
+                          isSelected
+                            ? 'bg-white/15 text-white dark:bg-black/10 dark:text-black'
+                            : 'bg-black/[0.06] dark:bg-white/[0.08] text-neutral-500 dark:text-neutral-400'
+                        }`}
+                      >
+                        {lang.code}
+                      </span>
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </section>
+
         {/* AI Model Selector */}
         <section
           ref={modelSectionRef}
-          className={`space-y-2 rounded-2xl transition-colors ${
+          className={`space-y-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.07] rounded-2xl transition-colors ${
             focusSection === 'model' ? 'p-2.5 -mx-2.5 bg-black/[0.04] dark:bg-white/[0.05]' : ''
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
               <Cpu className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>AI Model</span>
+              <span>{t.aiModel}</span>
             </div>
             <span className="text-[10px] font-mono-code text-neutral-500 dark:text-neutral-400 truncate max-w-[170px]">
               {selectedModel}
             </span>
           </div>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Choose a Gemini model with Google Search Grounding.
+            {t.aiModelDesc}
           </p>
 
           <div className="space-y-1">
@@ -300,7 +428,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
               <Volume2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>Rabbit AI Voice (Neural Audio)</span>
+              <span>{t.voiceLabel}</span>
             </div>
             <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400">
               {selectedVoice}
@@ -342,14 +470,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Appearance / Theme */}
         <section className="space-y-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
           <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            Appearance
+            {t.appearance}
           </div>
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06]">
             {(
               [
-                { id: 'system', label: 'System', icon: Monitor },
-                { id: 'light', label: 'Light', icon: Sun },
-                { id: 'dark', label: 'Dark', icon: Moon },
+                { id: 'system', label: t.system, icon: Monitor },
+                { id: 'light', label: t.light, icon: Sun },
+                { id: 'dark', label: t.dark, icon: Moon },
               ] as const
             ).map(({ id, label, icon: Icon }) => (
               <button
@@ -374,10 +502,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="min-w-0">
             <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
               <AudioWaveform className="w-3.5 h-3.5" />
-              <span>&ldquo;Hey Rabbit&rdquo; Wake Word</span>
+              <span>{t.wakeWordLabel}</span>
             </div>
             <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
-              Listen hands-free and trigger Rabbit AI by voice.
+              {t.wakeWordDesc}
             </p>
           </div>
           <button
@@ -422,7 +550,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Portable Chat Backup */}
         <section className="space-y-2 pt-2 border-t border-black/[0.06] dark:border-white/[0.07]">
           <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            Portable Chat Backup &amp; Sync
+            {t.backupLabel}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -431,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="spring-tap min-h-[38px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5 hover:opacity-90"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Export JSON</span>
+              <span>{t.exportJson}</span>
             </button>
 
             <input
@@ -447,7 +575,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="spring-tap min-h-[38px] px-3 py-1.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] text-neutral-900 dark:text-neutral-100 text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-black/10 dark:hover:bg-white/15"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>Import JSON</span>
+              <span>{t.importJson}</span>
             </button>
           </div>
 
@@ -466,7 +594,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="spring-tap min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-medium text-neutral-600 dark:text-neutral-400 hover:text-neutral-950 dark:hover:text-white flex items-center gap-1.5"
               >
                 <Trash2 className="w-3 h-3" />
-                <span>Clear all local chats</span>
+                <span>{t.clearAllChats}</span>
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -479,14 +607,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="spring-tap min-h-[34px] px-3 py-1 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-medium"
                 >
-                  Confirm Delete All
+                  {t.confirmDeleteAll}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmClear(false)}
                   className="spring-tap min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] text-neutral-600 dark:text-neutral-400"
                 >
-                  Cancel
+                  {t.cancel}
                 </button>
               </div>
             )}
@@ -613,23 +741,27 @@ export const GoogleAuthModal: React.FC<{
   onClose: () => void;
   authUser: AuthUserProfile | null;
   isOwner: boolean;
-  authLoading: boolean;
+  authLoadingProvider: 'google' | 'apple' | null;
   authError: string | null;
   syncStatus: string | null;
-  onSignIn: () => void;
+  onSignInGoogle: () => void;
+  onSignInApple: () => void;
   onSignOut: () => void;
   onSyncNow: () => void;
+  t: UITranslations;
 }> = ({
   isOpen,
   onClose,
   authUser,
   isOwner,
-  authLoading,
+  authLoadingProvider,
   authError,
   syncStatus,
-  onSignIn,
+  onSignInGoogle,
+  onSignInApple,
   onSignOut,
   onSyncNow,
+  t,
 }) => {
   if (!isOpen) return null;
 
@@ -651,17 +783,17 @@ export const GoogleAuthModal: React.FC<{
             <RabbitLogo size={26} />
             <div>
               <h2 id="google-auth-title" className="font-display text-base font-semibold text-neutral-950 dark:text-white">
-                {authUser ? 'Google Account' : 'Sign in with Google'}
+                {authUser ? t.account : t.signIn}
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Rabbit AI Cloud Sync
+                {t.cloudSync}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close Google account dialog"
+            aria-label={t.close}
             className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
           >
             <X className="w-4 h-4" />
@@ -695,10 +827,10 @@ export const GoogleAuthModal: React.FC<{
                   )}
                 </div>
                 <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                  {authUser.email}
+                  {authUser.email || 'Private Apple Relay'}
                 </div>
                 <div className="mt-0.5 text-[10px] font-medium text-teal-600 dark:text-teal-400">
-                  {syncStatus || 'Session synced'}
+                  {syncStatus || t.synced}
                 </div>
               </div>
             </div>
@@ -710,7 +842,7 @@ export const GoogleAuthModal: React.FC<{
                 className="spring-tap min-h-[38px] px-3 py-1.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] text-xs font-medium flex items-center justify-center gap-1.5 text-neutral-900 dark:text-white"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Sync Now</span>
+                <span>{t.syncNow}</span>
               </button>
               <button
                 type="button"
@@ -718,48 +850,70 @@ export const GoogleAuthModal: React.FC<{
                 className="spring-tap min-h-[38px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>Sign Out</span>
+                <span>{t.signOut}</span>
               </button>
             </div>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
-              Sign in or create your Rabbit AI profile with Google to securely sync your conversations across Phone, Tablet, and Desktop.
+              {t.signInDesc}
             </p>
 
             {authError && (
-              <div className="p-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] text-neutral-800 dark:text-neutral-200">
+              <div className="p-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] leading-relaxed text-neutral-800 dark:text-neutral-200">
                 {authError}
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={onSignIn}
-              disabled={authLoading}
-              className="spring-tap w-full min-h-[42px] px-4 py-2 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center justify-center gap-2.5 hover:opacity-92 disabled:opacity-60"
-            >
-              <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
-                />
-              </svg>
-              <span>{authLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-            </button>
+            <div className="space-y-2 pt-0.5">
+              <button
+                type="button"
+                onClick={onSignInGoogle}
+                disabled={authLoadingProvider !== null}
+                className="spring-tap w-full min-h-[42px] px-4 py-2 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center justify-center gap-2.5 hover:opacity-92 disabled:opacity-60"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-8.97z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"
+                  />
+                </svg>
+                <span>
+                  {authLoadingProvider === 'google' ? t.connecting : t.continueWithGoogle}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onSignInApple}
+                disabled={authLoadingProvider !== null}
+                className="spring-tap w-full min-h-[42px] px-4 py-2 rounded-xl bg-black/[0.08] text-neutral-950 dark:bg-white/[0.12] dark:text-white text-xs font-semibold flex items-center justify-center gap-2.5 hover:bg-black/[0.12] dark:hover:bg-white/[0.18] disabled:opacity-60"
+              >
+                <svg
+                  className="w-4 h-4 shrink-0 fill-current"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
+                  <path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" />
+                </svg>
+                <span>
+                  {authLoadingProvider === 'apple' ? t.connecting : t.continueWithApple}
+                </span>
+              </button>
+            </div>
           </div>
         )}
       </div>

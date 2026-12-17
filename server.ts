@@ -315,11 +315,15 @@ app.post('/api/chat', async (req, res) => {
     messages,
     model = DEFAULT_MODEL,
     useSearch = true,
+    language,
+    languageName,
     userLocation,
   } = req.body as {
     messages?: IncomingMessage[];
     model?: string;
     useSearch?: boolean;
+    language?: string;
+    languageName?: string;
     userLocation?: { latitude: number; longitude: number } | null;
   };
 
@@ -370,10 +374,17 @@ app.post('/api/chat', async (req, res) => {
         : undefined;
     const resolvedKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();
 
+    const langCode = typeof language === 'string' ? language.trim() : '';
+    const langName = typeof languageName === 'string' ? languageName.trim() : '';
+    const languageNote =
+      langCode && langCode !== 'en' && langName
+        ? `\nPreferred Language: ${langName} (${langCode}). Respond naturally in ${langName} unless the user writes or asks in a different language.`
+        : '';
+
     const locationNote = userLocation
       ? `\nUser approximate coordinates (only use if they ask a local question): ${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}.`
       : '';
-    const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + locationNote;
+    const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + languageNote + locationNote;
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');

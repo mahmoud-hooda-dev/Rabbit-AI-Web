@@ -47,8 +47,9 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
 export function useVoiceAndWakeWord(options: {
   onDictationText: (text: string) => void;
   onWakeCommand: (commandText: string) => void;
+  speechLocale?: string;
 }) {
-  const { onDictationText, onWakeCommand } = options;
+  const { onDictationText, onWakeCommand, speechLocale } = options;
   const [isSupported] = useState(() => !!getSpeechRecognitionCtor());
   const [isDictating, setIsDictating] = useState(false);
   const [wakeWordEnabled, setWakeWordEnabled] = useState(false);
@@ -59,6 +60,9 @@ export function useVoiceAndWakeWord(options: {
   const wakeRef = useRef<SpeechRecognitionInstance | null>(null);
   const wakeEnabledRef = useRef(wakeWordEnabled);
   wakeEnabledRef.current = wakeWordEnabled;
+
+  const speechLocaleRef = useRef(speechLocale);
+  speechLocaleRef.current = speechLocale;
 
   const onDictationRef = useRef(onDictationText);
   onDictationRef.current = onDictationText;
@@ -103,7 +107,7 @@ export function useVoiceAndWakeWord(options: {
     const rec = new Ctor();
     rec.continuous = false;
     rec.interimResults = true;
-    rec.lang = navigator.language || 'en-US';
+    rec.lang = speechLocaleRef.current || navigator.language || 'en-US';
 
     let finalTranscript = '';
 
@@ -176,7 +180,7 @@ export function useVoiceAndWakeWord(options: {
       const rec = new Ctor();
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = navigator.language || 'en-US';
+      rec.lang = speechLocaleRef.current || navigator.language || 'en-US';
       wakeRef.current = rec;
       setWakeStatus('listening');
 

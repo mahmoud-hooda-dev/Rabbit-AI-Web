@@ -70,8 +70,16 @@ import {
   ShortcutsModal,
 } from './components/Modals';
 import {
+  DEFAULT_LANGUAGE_CODE,
+  getLanguageOption,
+  getTranslations,
+} from './i18n';
+import {
+  completePendingAuthRedirect,
   deleteChatFromFirestore,
+  formatFirebaseAuthError,
   loadUserChatsFromFirestore,
+  signInWithAppleAccount,
   signInWithGoogleAccount,
   signOutGoogleAccount,
   subscribeToAuth,
@@ -86,6 +94,7 @@ const STORAGE_FALLBACK_KEY = 'rabbit_ai_fallback_key';
 const STORAGE_MODEL_KEY = 'rabbit_ai_selected_model';
 const STORAGE_CUSTOM_MODEL_KEY = 'rabbit_ai_custom_model_id';
 const STORAGE_VOICE_KEY = 'rabbit_ai_voice';
+const STORAGE_LANGUAGE_KEY = 'rabbit_ai_language';
 
 function createEmptySession(): ChatSession {
   const now = Date.now();
@@ -160,25 +169,6 @@ function sanitizeClientErrorMessage(raw: string): {
     message: stripped || 'Unable to connect to Rabbit AI. Please try again.',
   };
 }
-
-const STARTER_PROMPTS = [
-  {
-    title: 'Explore a topic',
-    prompt: 'Explain how quantum computers work using simple everyday analogies.',
-  },
-  {
-    title: 'Write clean code',
-    prompt: 'Write a reusable TypeScript React hook for debounced search with cleanup.',
-  },
-  {
-    title: 'Brainstorm ideas',
-    prompt: 'Brainstorm 5 creative weekend project ideas I can build and launch quickly.',
-  },
-  {
-    title: 'Latest tech news',
-    prompt: 'What are the biggest breakthroughs in AI and space exploration recently?',
-  },
-];
 
 export default function App() {
   const layout = useAdaptiveLayout();
@@ -287,6 +277,44 @@ export default function App() {
     }
   }, []);
 
+  // Multi-Language preference persisted in localStorage
+  const [selectedLanguage, setSelectedLanguage] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_LANGUAGE_KEY);
+      if (saved && saved.trim()) {
+        return getLanguageOption(saved.trim()).code;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_LANGUAGE_CODE;
+  });
+
+  const activeLanguageOption = useMemo(
+    () => getLanguageOption(selectedLanguage),
+    [selectedLanguage]
+  );
+
+  const t = useMemo(
+    () => getTranslations(activeLanguageOption.code),
+    [activeLanguageOption.code]
+  );
+
+  const handleChangeLanguage = useCallback((code: string) => {
+    const resolved = getLanguageOption(code).code;
+    setSelectedLanguage(resolved);
+    try {
+      localStorage.setItem(STORAGE_LANGUAGE_KEY, resolved);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.lang = activeLanguageOption.code;
+    document.documentElement.dir = activeLanguageOption.rtl ? 'rtl' : 'ltr';
+  }, [activeLanguageOption]);
+
   // Server health & optional fallback key
   const [hasServerKey, setHasServerKey] = useState(true);
   const [fallbackApiKey, setFallbackApiKey] = useState(() => {
@@ -355,15 +383,18 @@ export default function App() {
     [sessions, activeSessionId]
   );
 
-  // Firebase Google Auth & Cloud Sync State
+  // Firebase Google & Apple Auth + Cloud Sync State
   const [authUser, setAuthUser] = useState<AuthUserProfile | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
+  const [authLoadingProvider, setAuthLoadingProvider] = useState<'google' | 'apple' | null>(
+    null
+  );
   const [authError, setAuthError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
 
   const isOwner = useMemo(() => isOwnerEmail(authUser?.email), [authUser?.email]);
 
   useEffect(() => {
+    void completePendingAuthRedirect();
     const unsubscribe = subscribeToAuth(async (firebaseUser) => {
       if (!firebaseUser) {
         setAuthUser(null);
@@ -373,7 +404,10 @@ export default function App() {
 
       const profile: AuthUserProfile = {
         uid: firebaseUser.uid,
-        displayName: firebaseUser.displayName || 'Rabbit User',
+        displayName:
+          firebaseUser.displayName ||
+          (firebaseUser.email ? firebaseUser.email.split('@')[0] : '') ||
+          'Rabbit User',
         email: firebaseUser.email || '',
         photoURL: firebaseUser.photoURL || '',
       };
@@ -397,7 +431,7 @@ export default function App() {
             return merged.length > 0 ? merged : [createEmptySession()];
           });
         }
-        setSyncStatus('Synced with Google Cloud');
+        setSyncStatus('Synced with Cloud');
       } catch (err) {
         console.warn('Cloud sync warning:', err);
         setSyncStatus('Signed in (local backup active)');
@@ -408,21 +442,28 @@ export default function App() {
   }, []);
 
   const handleGoogleSignIn = async () => {
-    setAuthLoading(true);
+    setAuthLoadingProvider('google');
     setAuthError(null);
     try {
       await signInWithGoogleAccount();
       setAuthModalOpen(false);
     } catch (err: unknown) {
-      const message =
-        err instanceof Error ? err.message : 'Unable to sign in with Google right now.';
-      if (message.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in popup was closed before completing.');
-      } else {
-        setAuthError(message);
-      }
+      setAuthError(formatFirebaseAuthError(err, 'google'));
     } finally {
-      setAuthLoading(false);
+      setAuthLoadingProvider(null);
+    }
+  };
+
+  const handleAppleSignIn = async () => {
+    setAuthLoadingProvider('apple');
+    setAuthError(null);
+    try {
+      await signInWithAppleAccount();
+      setAuthModalOpen(false);
+    } catch (err: unknown) {
+      setAuthError(formatFirebaseAuthError(err, 'apple'));
+    } finally {
+      setAuthLoadingProvider(null);
     }
   };
 
@@ -457,7 +498,9 @@ export default function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsFocusSection, setSettingsFocusSection] = useState<'model' | null>(null);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<
+    'model' | 'language' | null
+  >(null);
   const [portalOpen, setPortalOpen] = useState(false);
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -466,6 +509,11 @@ export default function App() {
 
   const openModelSettings = useCallback(() => {
     setSettingsFocusSection('model');
+    setSettingsOpen(true);
+  }, []);
+
+  const openLanguageSettings = useCallback(() => {
+    setSettingsFocusSection('language');
     setSettingsOpen(true);
   }, []);
 
@@ -816,7 +864,11 @@ export default function App() {
                   {
                     role: 'system',
                     content:
-                      'You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.',
+                      `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.${
+                        activeLanguageOption.code !== 'en'
+                          ? ` Respond naturally in ${activeLanguageOption.englishName} (${activeLanguageOption.code}) unless the user writes in another language.`
+                          : ''
+                      }`,
                   },
                   ...updatedMessages
                     .filter((m) => !m.isError)
@@ -887,6 +939,8 @@ export default function App() {
               })),
             model: selectedModel,
             useSearch,
+            language: activeLanguageOption.code,
+            languageName: activeLanguageOption.englishName,
           }),
         });
 
@@ -1128,6 +1182,8 @@ export default function App() {
       activeSession,
       selectedModel,
       useSearch,
+      activeLanguageOption.code,
+      activeLanguageOption.englishName,
       hasServerKey,
       fallbackApiKey,
       authUser,
@@ -1166,6 +1222,7 @@ export default function App() {
       setInputValue(commandText);
       void sendMessage(commandText);
     },
+    speechLocale: activeLanguageOption.speechLocale,
   });
 
   const handleAddFiles = async (fileList: FileList | null) => {
@@ -1322,11 +1379,16 @@ export default function App() {
 
       const fallbackToDeviceSpeech = async () => {
         setPlayingMsgId(msgId);
-        const started = await speakWithEnhancedBrowserTTS(text, selectedVoice, {
-          onStart: () => setPlayingMsgId(msgId),
-          onEnd: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
-          onError: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
-        });
+        const started = await speakWithEnhancedBrowserTTS(
+          text,
+          selectedVoice,
+          {
+            onStart: () => setPlayingMsgId(msgId),
+            onEnd: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
+            onError: () => setPlayingMsgId((cur) => (cur === msgId ? null : cur)),
+          },
+          activeLanguageOption.speechLocale
+        );
         if (!started) {
           setPlayingMsgId(null);
           setAudioErrorNotice('Voice playback is not supported in this browser.');
@@ -1401,7 +1463,14 @@ export default function App() {
         await fallbackToDeviceSpeech();
       }
     },
-    [playingMsgId, selectedVoice, hasServerKey, fallbackApiKey, stopAudioPlayback]
+    [
+      playingMsgId,
+      selectedVoice,
+      activeLanguageOption.speechLocale,
+      hasServerKey,
+      fallbackApiKey,
+      stopAudioPlayback,
+    ]
   );
 
   const messages = activeSession?.messages ?? [];
@@ -1440,17 +1509,22 @@ export default function App() {
                   layout.isLandscapePhone ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
                 }`}
               >
-                Hello, I&apos;m Rabbit AI
+                {t.helloTitle}
               </h1>
 
               <p className="mt-1.5 text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 max-w-md glass-text-reveal">
-                Created by Mahmoud · Powered by ZynxOS 3 · {getModelDisplayName(selectedModel)}
+                {t.createdByLabel} · {t.poweredByLabel} · {getModelDisplayName(selectedModel)}
               </p>
 
               {/* Starter Suggestions on Desktop / Large Tablets */}
               {!isMobilePortrait && !layout.isLandscapePhone && (
                 <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2 w-full max-w-xl text-left">
-                  {STARTER_PROMPTS.map((item) => (
+                  {[
+                    { title: t.starterExploreTitle, prompt: t.starterExplorePrompt },
+                    { title: t.starterCodeTitle, prompt: t.starterCodePrompt },
+                    { title: t.starterBrainstormTitle, prompt: t.starterBrainstormPrompt },
+                    { title: t.starterNewsTitle, prompt: t.starterNewsPrompt },
+                  ].map((item) => (
                     <button
                       key={item.title}
                       type="button"
@@ -1528,12 +1602,12 @@ export default function App() {
                               <AlertTriangle className="w-3.5 h-3.5" />
                             </div>
                             <div className="font-display text-sm font-semibold text-neutral-950 dark:text-white">
-                              Error 404!
+                              {t.error404Title}
                             </div>
                           </div>
 
                           <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
-                            This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.
+                            {t.error404Body}
                           </p>
 
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1543,7 +1617,7 @@ export default function App() {
                               className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold inline-flex items-center gap-1.5 hover:opacity-90"
                             >
                               <SlidersHorizontal className="w-3 h-3" />
-                              <span>Switch Model</span>
+                              <span>{t.switchModel}</span>
                             </button>
 
                             {isLastAssistant && (
@@ -1553,7 +1627,7 @@ export default function App() {
                                 className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200 inline-flex items-center gap-1.5"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                <span>Retry</span>
+                                <span>{t.retry}</span>
                               </button>
                             )}
                           </div>
@@ -1574,7 +1648,7 @@ export default function App() {
                         <div className="max-w-sm rounded-2xl liquid-glass p-3.5 space-y-2 glass-text-reveal">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-900 dark:text-white">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                            <span>Unable to respond</span>
+                            <span>{t.unableToRespond}</span>
                           </div>
                           <p className="text-xs leading-relaxed text-neutral-700 dark:text-neutral-300">
                             {msg.content}
@@ -1587,7 +1661,7 @@ export default function App() {
                                 className="spring-tap min-h-[32px] px-3 py-1 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-medium inline-flex items-center gap-1.5"
                               >
                                 <RotateCcw className="w-3 h-3" />
-                                <span>Try Again</span>
+                                <span>{t.tryAgain}</span>
                               </button>
                             )}
                             <button
@@ -1595,7 +1669,7 @@ export default function App() {
                               onClick={openModelSettings}
                               className="spring-tap min-h-[32px] px-2.5 py-1 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] font-medium text-neutral-800 dark:text-neutral-200"
                             >
-                              Switch Model
+                              {t.switchModel}
                             </button>
                           </div>
                         </div>
@@ -1633,7 +1707,7 @@ export default function App() {
                         <div className="py-1 flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
                           <span className="inline-block w-20 h-2.5 rounded-full bg-neutral-300/70 dark:bg-white/10 water-ripple-overlay water-ripple-active" />
                           <span>
-                            {creatingImageMsgId === msg.id ? 'Creating image...' : 'Thinking...'}
+                            {creatingImageMsgId === msg.id ? t.creatingImage : t.thinking}
                           </span>
                         </div>
                       )}
@@ -1672,7 +1746,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void handleCopyMessage(msg.id, msg.content)}
-                            aria-label="Copy response"
+                            aria-label={t.copy}
                             className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
                           >
                             {copiedMsgId === msg.id ? (
@@ -1680,7 +1754,7 @@ export default function App() {
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
-                            <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                            <span>{copiedMsgId === msg.id ? t.copied : t.copy}</span>
                           </button>
 
                           <button
@@ -1689,10 +1763,10 @@ export default function App() {
                             disabled={isLoadingAudioThis}
                             title={
                               isPlayingThis
-                                ? 'Stop voice playback'
-                                : `Read aloud with ${selectedVoice}`
+                                ? t.stop
+                                : `${t.listen} (${selectedVoice})`
                             }
-                            aria-label={isPlayingThis ? 'Stop voice playback' : 'Read aloud'}
+                            aria-label={isPlayingThis ? t.stop : t.listen}
                             className={`spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 ${
                               isPlayingThis
                                 ? 'bg-neutral-900 text-white dark:bg-white dark:text-black font-medium'
@@ -1708,10 +1782,10 @@ export default function App() {
                             )}
                             <span>
                               {isLoadingAudioThis
-                                ? 'Loading...'
+                                ? t.loading
                                 : isPlayingThis
-                                  ? 'Stop'
-                                  : 'Listen'}
+                                  ? t.stop
+                                  : t.listen}
                             </span>
                           </button>
 
@@ -1719,11 +1793,11 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => void handleRegenerateLast()}
-                              aria-label="Regenerate response"
+                              aria-label={t.regenerate}
                               className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
                             >
                               <RotateCcw className="w-3 h-3" />
-                              <span>Regenerate</span>
+                              <span>{t.regenerate}</span>
                             </button>
                           )}
                         </div>
@@ -1801,6 +1875,9 @@ export default function App() {
           selectedModel={selectedModel}
           onSelectModel={handleSelectModel}
           onOpenModelSettings={openModelSettings}
+          languageLabel={activeLanguageOption.nativeName}
+          onOpenLanguageSettings={openLanguageSettings}
+          t={t}
           compact={isSplitCluster}
         />
       </div>
@@ -1817,20 +1894,20 @@ export default function App() {
             onClick={handleNewChat}
             className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Chat</span>
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.newChat}</span>
           </button>
           <button
             type="button"
             onClick={openGeneralSettings}
             className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-medium flex items-center justify-center gap-1.5"
           >
-            <SettingsIcon className="w-3.5 h-3.5" />
-            <span>Settings</span>
+            <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.settings}</span>
           </button>
         </div>
 
-        {/* Google Sign-In / Profile in Split Menu */}
+        {/* Google & Apple Sign-In / Profile in Split Menu */}
         <button
           type="button"
           onClick={() => setAuthModalOpen(true)}
@@ -1854,18 +1931,18 @@ export default function App() {
               )}
             </span>
           ) : (
-            <span className="flex items-center gap-2">
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Sign in with Google</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <LogIn className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t.signIn} (Google / Apple)</span>
             </span>
           )}
           <span className="text-[10px] text-neutral-500 dark:text-neutral-400 shrink-0">
-            {authUser ? 'Synced' : 'Account'}
+            {authUser ? t.synced : t.account}
           </span>
         </button>
 
         <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400 px-1 pt-0.5">
-          Recent Conversations
+          {t.recentChats}
         </div>
         <div className="space-y-0.5 max-h-[140px] overflow-y-auto">
           {sessions.slice(0, 6).map((s) => (
@@ -1956,7 +2033,7 @@ export default function App() {
       {!isOnline && (
         <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-1.5">
           <WifiOff className="w-3.5 h-3.5" />
-          <span>Offline Mode — Local chats available</span>
+          <span>{t.offlineBanner}</span>
         </div>
       )}
 
@@ -1987,6 +2064,7 @@ export default function App() {
           pwaInstall={pwaInstall}
           onOpenIOSGuide={() => setIosGuideOpen(true)}
           isThinking={isStreaming}
+          t={t}
         />
       )}
 
@@ -2017,6 +2095,7 @@ export default function App() {
           pwaInstall={pwaInstall}
           onOpenIOSGuide={() => setIosGuideOpen(true)}
           isThinking={isStreaming}
+          t={t}
         />
       )}
 
@@ -2101,7 +2180,7 @@ export default function App() {
                   className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Check for Updates</span>
+                  <span className="hidden sm:inline">{t.checkForUpdates}</span>
                 </a>
 
                 {/* Tab Switcher: Chat / About App */}
@@ -2116,7 +2195,7 @@ export default function App() {
                     }`}
                   >
                     <MessageSquare className="w-3 h-3" />
-                    <span>Chat</span>
+                    <span>{t.chat}</span>
                   </button>
                   <button
                     type="button"
@@ -2128,7 +2207,7 @@ export default function App() {
                     }`}
                   >
                     <Info className="w-3 h-3" />
-                    <span>About App</span>
+                    <span>{t.aboutApp}</span>
                   </button>
                 </div>
 
@@ -2158,12 +2237,12 @@ export default function App() {
                   {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 </button>
 
-                {/* Google Sign-In / Profile in Top Bar */}
+                {/* Google & Apple Sign-In / Profile in Top Bar */}
                 <button
                   type="button"
                   onClick={() => setAuthModalOpen(true)}
-                  title={authUser ? authUser.email : 'Sign in with Google'}
-                  aria-label={authUser ? 'Google Account' : 'Sign in with Google'}
+                  title={authUser ? authUser.email : t.signIn}
+                  aria-label={authUser ? t.account : t.signIn}
                   className="spring-tap min-h-[36px] px-2.5 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                 >
                   {authUser ? (
@@ -2187,7 +2266,7 @@ export default function App() {
                   ) : (
                     <>
                       <LogIn className="w-3.5 h-3.5" />
-                      <span className="hidden sm:inline">Sign in</span>
+                      <span className="hidden sm:inline">{t.signIn}</span>
                     </>
                   )}
                 </button>
@@ -2202,6 +2281,7 @@ export default function App() {
             <AboutTabView
               onBackToChat={() => setActiveTab('chat')}
               onOpenPortal={() => setPortalOpen(true)}
+              backToChatLabel={t.backToChat}
             />
           ) : isSplitCluster ? (
             <div className="w-full h-full grid grid-cols-[1.28fr_1fr] gap-2 px-2 pb-2 min-h-0 overflow-hidden">
@@ -2234,6 +2314,9 @@ export default function App() {
         onChangeModel={handleSelectModel}
         customModelId={customModelId}
         onChangeCustomModelId={handleChangeCustomModelId}
+        selectedLanguage={activeLanguageOption.code}
+        onChangeLanguage={handleChangeLanguage}
+        t={t}
         selectedVoice={selectedVoice}
         onChangeVoice={handleChangeVoice}
         wakeWordEnabled={voice.wakeWordEnabled}
@@ -2259,12 +2342,14 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         authUser={authUser}
         isOwner={isOwner}
-        authLoading={authLoading}
+        authLoadingProvider={authLoadingProvider}
         authError={authError}
         syncStatus={syncStatus}
-        onSignIn={() => void handleGoogleSignIn()}
+        onSignInGoogle={() => void handleGoogleSignIn()}
+        onSignInApple={() => void handleAppleSignIn()}
         onSignOut={() => void handleGoogleSignOut()}
         onSyncNow={() => void handleSyncNow()}
+        t={t}
       />
 
       <ShortcutsModal

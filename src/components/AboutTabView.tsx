@@ -15,11 +15,13 @@ import { RABBIT_APP_VERSION, ZYNXOS_PORTAL_URL } from '../models';
 interface AboutTabViewProps {
   onBackToChat: () => void;
   onOpenPortal: () => void;
+  backToChatLabel?: string;
 }
 
 export const AboutTabView: React.FC<AboutTabViewProps> = ({
   onBackToChat,
   onOpenPortal,
+  backToChatLabel = 'Back to Chat',
 }) => {
   const appProps = [
     {
@@ -96,7 +98,7 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
             className="spring-tap min-h-[36px] px-3 py-1.5 rounded-full liquid-glass text-xs font-medium text-neutral-900 dark:text-neutral-100 inline-flex items-center gap-1.5 hover:opacity-90"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Chat</span>
+            <span>{backToChatLabel}</span>
           </button>
 
           <a

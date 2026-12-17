@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { AuthUserProfile, ChatSession } from '../types';
 import { ZYNXOS_PORTAL_URL } from '../models';
+import type { UITranslations } from '../i18n';
 import { BrandPerspectiveHeader } from './RabbitLogo';
 
 interface SidebarDrawerProps {
@@ -45,6 +46,7 @@ interface SidebarDrawerProps {
   };
   onOpenIOSGuide: () => void;
   isThinking: boolean;
+  t: UITranslations;
 }
 
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
@@ -68,6 +70,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   pwaInstall,
   onOpenIOSGuide,
   isThinking,
+  t,
 }) => {
   if (!isOpen) return null;
 
@@ -106,16 +109,16 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           }}
           className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black font-medium text-xs flex items-center justify-between hover:opacity-92"
         >
-          <span className="flex items-center gap-1.5">
-            <Plus className="w-3.5 h-3.5" />
-            <span>New Chat</span>
+          <span className="flex items-center gap-1.5 min-w-0">
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t.newChat}</span>
           </span>
-          <span className="hidden lg:inline text-[10px] opacity-65 font-mono-code">
+          <span className="hidden lg:inline text-[10px] opacity-65 font-mono-code shrink-0">
             Ctrl+K
           </span>
         </button>
 
-        {/* Google Sign-In / Synced Account Card */}
+        {/* Google & Apple Sign-In / Synced Account Card */}
         {authUser ? (
           <div className="p-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center justify-between gap-2">
             <button
@@ -150,15 +153,15 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                   )}
                 </div>
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
-                  {authUser.email}
+                  {authUser.email || t.synced}
                 </div>
               </div>
             </button>
             <button
               type="button"
               onClick={onSignOut}
-              title="Sign Out"
-              aria-label="Sign Out"
+              title={t.signOut}
+              aria-label={t.signOut}
               className="spring-tap min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
@@ -174,7 +177,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-white/80 dark:bg-white/[0.08] text-neutral-900 dark:text-white text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-white dark:hover:bg-white/[0.12]"
           >
             <LogIn className="w-3.5 h-3.5 shrink-0" />
-            <span>Sign in with Google</span>
+            <span className="truncate">{t.signIn} (Google / Apple)</span>
           </button>
         )}
       </div>
@@ -182,12 +185,12 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
       {/* Chat History List */}
       <div className="flex-1 overflow-y-auto px-2.5 space-y-0.5">
         <div className="px-2 py-1 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-          Recent Chats
+          {t.recentChats}
         </div>
 
         {sessions.length === 0 ? (
           <div className="px-2.5 py-4 text-[11px] text-neutral-500 dark:text-neutral-400">
-            No saved conversations yet.
+            {t.noSavedChats}
           </div>
         ) : (
           sessions.map((session) => {
@@ -248,7 +251,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             </div>
             <div className="min-w-0">
               <div className="text-[11px] font-semibold text-neutral-950 dark:text-white truncate">
-                Get Rabbit AI for Android
+                {t.getAndroidApp}
               </div>
               <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
                 ZynxOS News &amp; APK Portal
@@ -268,10 +271,10 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         >
           <span className="flex items-center gap-2 min-w-0">
             <MapIcon className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">Map</span>
+            <span className="truncate">{t.map}</span>
           </span>
           <span className="text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
-            Android App
+            {t.androidApp}
           </span>
         </button>
 
@@ -285,7 +288,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
         >
           <Newspaper className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">Rabbit AI News &amp; APK Portal</span>
+          <span className="truncate">{t.newsPortal}</span>
         </a>
 
         <button
@@ -300,11 +303,11 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
               : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]'
           }`}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex items-center gap-2 min-w-0">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>About App</span>
+            <span className="truncate">{t.aboutApp}</span>
           </span>
-          <span className="text-[10px] font-mono-code text-neutral-400 dark:text-neutral-500">
+          <span className="text-[10px] font-mono-code text-neutral-400 dark:text-neutral-500 shrink-0">
             V1.0.0
           </span>
         </button>
@@ -318,7 +321,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
         >
           <Settings className="w-3.5 h-3.5 shrink-0" />
-          <span>Settings</span>
+          <span className="truncate">{t.settings}</span>
         </button>
 
         {!pwaInstall.isInstalled && pwaInstall.isInstallable && (

@@ -39,7 +39,7 @@ const CodeBlock: React.FC<{
   };
 
   return (
-    <div className="my-2.5 rounded-xl overflow-hidden bg-neutral-200/75 dark:bg-[#131314]">
+    <div dir="ltr" className="my-2.5 rounded-xl overflow-hidden bg-neutral-200/75 dark:bg-[#131314]">
       <div className="flex items-center justify-between px-3 py-1.5 text-[11px] text-neutral-600 dark:text-neutral-400 bg-neutral-300/45 dark:bg-white/[0.03]">
         <span className="font-mono-code lowercase">{match ? match[1] : 'code'}</span>
         <button

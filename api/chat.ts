@@ -266,6 +266,8 @@ export async function POST(request: Request): Promise<Response> {
     messages?: IncomingMessage[];
     model?: string;
     useSearch?: boolean;
+    language?: string;
+    languageName?: string;
     userLocation?: { latitude: number; longitude: number } | null;
   };
 
@@ -284,10 +286,17 @@ export async function POST(request: Request): Promise<Response> {
   const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
   const useSearch = body.useSearch ?? true;
 
+  const langCode = typeof body.language === 'string' ? body.language.trim() : '';
+  const langName = typeof body.languageName === 'string' ? body.languageName.trim() : '';
+  const languageNote =
+    langCode && langCode !== 'en' && langName
+      ? `\nPreferred Language: ${langName} (${langCode}). Respond naturally in ${langName} unless the user writes or asks in a different language.`
+      : '';
+
   const locationNote = body.userLocation
     ? `\nUser approximate coordinates (only use if they ask a local question): ${body.userLocation.latitude.toFixed(4)}, ${body.userLocation.longitude.toFixed(4)}.`
     : '';
-  const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + locationNote;
+  const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + languageNote + locationNote;
 
   const headerKey = request.headers.get('x-gemini-api-key')?.trim();
   const apiKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();

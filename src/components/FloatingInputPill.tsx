@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import type { ChatAttachment } from '../types';
 import { GEMINI_MODEL_PRESETS, getModelDisplayName } from '../models';
+import type { UITranslations } from '../i18n';
 import { RabbitLogo } from './RabbitLogo';
 
 interface FloatingInputPillProps {
@@ -43,6 +44,9 @@ interface FloatingInputPillProps {
   selectedModel: string;
   onSelectModel: (modelId: string) => void;
   onOpenModelSettings: () => void;
+  languageLabel: string;
+  onOpenLanguageSettings: () => void;
+  t: UITranslations;
   compact?: boolean;
 }
 
@@ -68,6 +72,9 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
   selectedModel,
   onSelectModel,
   onOpenModelSettings,
+  languageLabel,
+  onOpenLanguageSettings,
+  t,
   compact = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -233,7 +240,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Cpu className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-                <span className="truncate">Model: {activeModelLabel}</span>
+                <span className="truncate">{t.model}: {activeModelLabel}</span>
               </span>
               <ChevronRight
                 className={`w-3.5 h-3.5 shrink-0 transition-transform ${
@@ -290,18 +297,18 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             }}
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 min-w-0">
               <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-              <span>Create Image</span>
+              <span className="truncate">{t.createImage}</span>
             </span>
             <span
-              className={`text-[11px] font-medium ${
+              className={`text-[11px] font-medium shrink-0 ${
                 createImageMode
                   ? 'text-teal-600 dark:text-teal-400'
                   : 'text-neutral-400 dark:text-neutral-500'
               }`}
             >
-              {createImageMode ? 'On' : 'Off'}
+              {createImageMode ? t.on : t.off}
             </span>
           </button>
 
@@ -314,7 +321,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
           >
             <Paperclip className="w-3.5 h-3.5 shrink-0" />
-            <span>Attach File / Image</span>
+            <span className="truncate">{t.attachFile}</span>
           </button>
 
           <button
@@ -325,18 +332,35 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             }}
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 min-w-0">
               <Globe className="w-3.5 h-3.5 shrink-0" />
-              <span>Google Search Grounding</span>
+              <span className="truncate">{t.googleSearchGrounding}</span>
             </span>
             <span
-              className={`text-[11px] font-medium ${
+              className={`text-[11px] font-medium shrink-0 ${
                 useSearch
                   ? 'text-teal-600 dark:text-teal-400'
                   : 'text-neutral-400 dark:text-neutral-500'
               }`}
             >
-              {useSearch ? 'On' : 'Off'}
+              {useSearch ? t.on : t.off}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMenuOpen(false);
+              onOpenLanguageSettings();
+            }}
+            className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
+          >
+            <span className="flex items-center gap-2.5 min-w-0">
+              <Globe className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
+              <span className="truncate">{t.languageLabel}</span>
+            </span>
+            <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 truncate max-w-[90px]">
+              {languageLabel}
             </span>
           </button>
 
@@ -348,11 +372,11 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             }}
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 min-w-0">
               <MapIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>Map</span>
+              <span className="truncate">{t.map}</span>
             </span>
-            <span className="text-[10px] text-neutral-400 dark:text-neutral-500">
+            <span className="text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
               Android APK
             </span>
           </button>
@@ -365,12 +389,12 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             }}
             className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2.5 text-xs text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.08] text-left"
           >
-            <span className="flex items-center gap-2.5">
+            <span className="flex items-center gap-2.5 min-w-0">
               <AudioWaveform className="w-3.5 h-3.5 shrink-0" />
-              <span>Hey Rabbit Voice</span>
+              <span className="truncate">{t.heyRabbitVoice}</span>
             </span>
             <span
-              className={`text-[11px] font-medium ${
+              className={`text-[11px] font-medium shrink-0 ${
                 wakeWordEnabled
                   ? 'text-teal-600 dark:text-teal-400'
                   : 'text-neutral-400 dark:text-neutral-500'
@@ -378,9 +402,9 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             >
               {wakeWordEnabled
                 ? wakeStatus === 'triggered'
-                  ? 'Active'
-                  : 'On'
-                : 'Off'}
+                  ? t.active
+                  : t.on
+                : t.off}
             </span>
           </button>
         </div>
@@ -401,7 +425,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
               }
             : undefined
         }
-        aria-label={!isExpanded ? 'Ask Rabbit AI' : undefined}
+        aria-label={!isExpanded ? t.askRabbitPlaceholder : undefined}
         className={`pointer-events-auto liquid-glass-pill water-ripple-overlay morph-pill-transition ${
           isStreaming ? 'water-ripple-active' : ''
         } ${
@@ -413,8 +437,8 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
         {!isExpanded ? (
           <div className="h-[42px] px-3.5 flex items-center justify-center gap-2 select-none">
             <RabbitLogo size={18} isThinking={isStreaming} />
-            <span className="text-xs font-medium text-neutral-800 dark:text-neutral-100 whitespace-nowrap">
-              {wakeWordEnabled ? 'Hey Rabbit...' : 'Ask Rabbit AI...'}
+            <span className="text-xs font-medium text-neutral-800 dark:text-neutral-100 whitespace-nowrap truncate">
+              {wakeWordEnabled ? t.heyRabbitPlaceholder : t.askRabbitShort}
             </span>
           </div>
         ) : (
@@ -507,12 +531,12 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                 onKeyDown={handleKeyDown}
                 placeholder={
                   createImageMode
-                    ? 'Describe an image to create...'
+                    ? t.describeImagePlaceholder
                     : wakeWordEnabled
-                      ? 'Listening for "Hey Rabbit"...'
-                      : 'Ask Rabbit AI...'
+                      ? t.heyRabbitPlaceholder
+                      : t.askRabbitPlaceholder
                 }
-                aria-label="Ask Rabbit AI"
+                aria-label={t.askRabbitPlaceholder}
                 style={{ height: '34px', maxHeight: '108px' }}
                 className="flex-1 min-w-0 resize-none bg-transparent py-[5px] px-1 text-[13.5px] sm:text-sm leading-[24px] text-neutral-950 dark:text-neutral-50 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none overflow-y-auto transition-[height] duration-150 ease-out"
               />

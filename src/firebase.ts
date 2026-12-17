@@ -1,10 +1,16 @@
 import { initializeApp } from 'firebase/app';
 import {
-  GoogleAuthProvider,
+  browserLocalPersistence,
   getAuth,
+  getRedirectResult,
+  GoogleAuthProvider,
+  OAuthProvider,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
+  type AuthProvider,
   type User,
 } from 'firebase/auth';
 import {
@@ -28,8 +34,19 @@ import type { ChatMessage, ChatSession } from './types';
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+
+void setPersistence(auth, browserLocalPersistence).catch(() => {
+  // Embedded iframes or strict privacy browsers can manage in-memory persistence
+});
+
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
+
+export type AuthProviderKind = 'google' | 'apple';
 
 export enum OperationType {
   CREATE = 'create',
@@ -96,15 +113,123 @@ export async function testFirestoreConnection(): Promise<void> {
 
 void testFirestoreConnection();
 
+export function formatFirebaseAuthError(
+  error: unknown,
+  provider: AuthProviderKind = 'google'
+): string {
+  const errObj = error as { code?: string; message?: string } | null;
+  const code = (errObj?.code || '').toLowerCase();
+  const rawMessage = errObj?.message || (error instanceof Error ? error.message : String(error || ''));
+  const combined = `${code} ${rawMessage}`.toLowerCase();
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+  const providerLabel = provider === 'apple' ? 'Apple' : 'Google';
+
+  if (
+    combined.includes('auth/popup-closed-by-user') ||
+    combined.includes('auth/cancelled-popup-request')
+  ) {
+    return `${providerLabel} sign-in window was closed before completing.`;
+  }
+
+  if (combined.includes('auth/unauthorized-domain')) {
+    return `Domain "${host}" is not authorized yet for sign-in. Open Firebase Console → Authentication → Settings → Authorized domains and add "${host}".`;
+  }
+
+  if (combined.includes('auth/operation-not-allowed')) {
+    if (provider === 'apple') {
+      return 'Apple Sign-In is not enabled yet in Firebase Console. Open Firebase Console → Authentication → Sign-in method → Apple to enable it.';
+    }
+    return 'Google Sign-In is not enabled yet in Firebase Console → Authentication → Sign-in method.';
+  }
+
+  if (combined.includes('auth/popup-blocked')) {
+    return 'Your browser blocked the sign-in popup. Please allow popups for this site and try again.';
+  }
+
+  if (combined.includes('auth/account-exists-with-different-credential')) {
+    return 'An account with this email already exists using a different sign-in method. Sign in with your original provider first.';
+  }
+
+  if (combined.includes('auth/network-request-failed')) {
+    return 'Network error while connecting to authentication. Check your internet connection and try again.';
+  }
+
+  if (combined.includes('auth/too-many-requests')) {
+    return 'Too many sign-in attempts. Please wait a moment and try again.';
+  }
+
+  if (combined.includes('auth/internal-error') || combined.includes('auth/invalid-credential')) {
+    if (provider === 'apple') {
+      return 'Apple Sign-In configuration is incomplete in Firebase Console (Service ID / Key ID / Team ID).';
+    }
+    return 'Unable to complete authentication right now. Please try again.';
+  }
+
+  // Never expose raw JSON or scary Firebase internal blobs
+  if (rawMessage.trim().startsWith('{')) {
+    return `Signed in with ${providerLabel}, but cloud sync could not complete right now.`;
+  }
+
+  const cleaned = rawMessage
+    .replace(/^Firebase:\s*/i, '')
+    .replace(/\(auth\/[^)]+\)\.?/gi, '')
+    .trim();
+
+  return cleaned || `Unable to sign in with ${providerLabel} right now.`;
+}
+
+function isInsideIframe(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+async function signInWithProvider(
+  provider: AuthProvider,
+  providerKind: AuthProviderKind
+): Promise<User> {
+  try {
+    const result = await signInWithPopup(auth, provider);
+    const user = result.user;
+    void upsertUserProfile(user).catch((syncErr) => {
+      console.warn(`Profile sync deferred after ${providerKind} login:`, syncErr);
+    });
+    return user;
+  } catch (err: unknown) {
+    const errCode = ((err as { code?: string })?.code || '').toLowerCase();
+    // Only use redirect fallback on standalone top-level tabs when popup is blocked
+    if (errCode === 'auth/popup-blocked' && !isInsideIframe()) {
+      await signInWithRedirect(auth, provider);
+    }
+    throw err;
+  }
+}
+
+export async function completePendingAuthRedirect(): Promise<User | null> {
+  try {
+    const result = await getRedirectResult(auth);
+    if (result?.user) {
+      void upsertUserProfile(result.user).catch(() => {});
+      return result.user;
+    }
+  } catch {
+    // Ignore stale redirect errors on normal page loads
+  }
+  return null;
+}
+
 export function subscribeToAuth(callback: (user: User | null) => void) {
   return onAuthStateChanged(auth, callback);
 }
 
 export async function signInWithGoogleAccount(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  const user = result.user;
-  await upsertUserProfile(user);
-  return user;
+  return signInWithProvider(googleProvider, 'google');
+}
+
+export async function signInWithAppleAccount(): Promise<User> {
+  return signInWithProvider(appleProvider, 'apple');
 }
 
 export async function signOutGoogleAccount(): Promise<void> {
@@ -114,12 +239,17 @@ export async function signOutGoogleAccount(): Promise<void> {
 export async function upsertUserProfile(user: User): Promise<void> {
   const userPath = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
+  const fallbackName =
+    user.displayName ||
+    (user.email ? user.email.split('@')[0] : '') ||
+    'Rabbit User';
+
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
         uid: user.uid,
-        displayName: (user.displayName || 'Rabbit User').slice(0, 120),
+        displayName: fallbackName.slice(0, 120),
         email: (user.email || '').slice(0, 200),
         photoURL: (user.photoURL || '').slice(0, 600),
         createdAt: serverTimestamp(),
@@ -130,9 +260,9 @@ export async function upsertUserProfile(user: User): Promise<void> {
         ref,
         {
           uid: user.uid,
-          displayName: (user.displayName || 'Rabbit User').slice(0, 120),
-          email: (user.email || '').slice(0, 200),
-          photoURL: (user.photoURL || '').slice(0, 600),
+          displayName: fallbackName.slice(0, 120),
+          email: (user.email || snap.data().email || '').slice(0, 200),
+          photoURL: (user.photoURL || snap.data().photoURL || '').slice(0, 600),
           createdAt: snap.data().createdAt ?? serverTimestamp(),
           updatedAt: serverTimestamp(),
         },

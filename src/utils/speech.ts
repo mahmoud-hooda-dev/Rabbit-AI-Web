@@ -32,12 +32,13 @@ function getVoicesAsync(synth: SpeechSynthesis): Promise<SpeechSynthesisVoice[]>
 
 function pickBestNaturalVoice(
   voices: SpeechSynthesisVoice[],
-  preferredVoice: GeminiVoiceId
+  preferredVoice: GeminiVoiceId,
+  speechLocale?: string
 ): SpeechSynthesisVoice | null {
   if (voices.length === 0) return null;
 
-  const browserLang = (navigator.language || 'en-US').toLowerCase();
-  const baseLang = browserLang.split('-')[0];
+  const targetLang = (speechLocale || navigator.language || 'en-US').toLowerCase();
+  const baseLang = targetLang.split('-')[0];
   const sameLangVoices = voices.filter((v) =>
     v.lang.toLowerCase().startsWith(baseLang)
   );
@@ -61,7 +62,7 @@ function pickBestNaturalVoice(
     if (name.includes('samantha') || name.includes('daniel') || name.includes('karen') || name.includes('serena')) {
       score += 30;
     }
-    if (v.lang.toLowerCase() === browserLang) score += 15;
+    if (v.lang.toLowerCase() === targetLang) score += 20;
     if (!v.localService) score += 10;
 
     if (prefersMale) {
@@ -103,7 +104,8 @@ export async function speakWithEnhancedBrowserTTS(
     onStart?: () => void;
     onEnd?: () => void;
     onError?: () => void;
-  }
+  },
+  speechLocale?: string
 ): Promise<boolean> {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     return false;
@@ -116,12 +118,14 @@ export async function speakWithEnhancedBrowserTTS(
   synth.cancel();
 
   const voices = await getVoicesAsync(synth);
-  const chosenVoice = pickBestNaturalVoice(voices, preferredVoice);
+  const chosenVoice = pickBestNaturalVoice(voices, preferredVoice, speechLocale);
 
   const utterance = new SpeechSynthesisUtterance(text);
   if (chosenVoice) {
     utterance.voice = chosenVoice;
     utterance.lang = chosenVoice.lang;
+  } else if (speechLocale) {
+    utterance.lang = speechLocale;
   }
   utterance.rate = preferredVoice === 'Puck' ? 1.04 : 0.99;
   utterance.pitch =
