@@ -13,6 +13,7 @@ import {
   Monitor,
   Moon,
   Newspaper,
+  Play,
   RefreshCw,
   Search,
   Share,
@@ -67,6 +68,7 @@ interface SettingsModalProps {
   hasServerKey: boolean;
   fallbackApiKey: string;
   onChangeFallbackApiKey: (key: string) => void;
+  onReplayIntro: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -94,6 +96,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   hasServerKey,
   fallbackApiKey,
   onChangeFallbackApiKey,
+  onReplayIntro,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelSectionRef = useRef<HTMLElement | null>(null);
@@ -495,6 +498,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             ))}
           </div>
+          <button
+            type="button"
+            onClick={onReplayIntro}
+            className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] text-xs font-medium text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.10] flex items-center justify-center gap-1.5"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>{t.replayIntro}</span>
+          </button>
         </section>
 
         {/* Hands-Free Voice Wake-Word */}

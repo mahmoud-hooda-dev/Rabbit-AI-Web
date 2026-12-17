@@ -47,6 +47,8 @@ interface SidebarDrawerProps {
   onOpenIOSGuide: () => void;
   isThinking: boolean;
   t: UITranslations;
+  introClassName?: string;
+  introStyle?: React.CSSProperties;
 }
 
 export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
@@ -71,16 +73,19 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onOpenIOSGuide,
   isThinking,
   t,
+  introClassName = '',
+  introStyle,
 }) => {
   if (!isOpen) return null;
 
   const content = (
     <aside
       aria-label="Rabbit AI Navigation and Chat History"
+      style={!isMobileDrawer ? introStyle : undefined}
       className={`h-full flex flex-col justify-between bg-[#E4E7EC]/92 dark:bg-[#131314]/94 liquid-glass-strong select-none ${
         isMobileDrawer
           ? 'w-[260px] max-w-[82vw] rounded-r-3xl pt-safe pb-safe spring-drawer-in'
-          : 'w-[244px] shrink-0'
+          : `w-[244px] shrink-0 ${introClassName}`
       }`}
     >
       {/* Top Header + New Chat */}

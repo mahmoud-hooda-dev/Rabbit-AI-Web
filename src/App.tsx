@@ -61,6 +61,7 @@ import { FloatingInputPill } from './components/FloatingInputPill';
 import { GeneratedImageCard } from './components/GeneratedImageCard';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { AboutTabView } from './components/AboutTabView';
+import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
 import {
   GoogleAuthModal,
   IOSInstallModal,
@@ -522,6 +523,49 @@ export default function App() {
     setSettingsOpen(true);
   }, []);
 
+  // Homepage Startup Entrance Choreography (Pure Black -> Center Draw -> Glide -> Materialize)
+  const heroLogoRef = useRef<HTMLDivElement | null>(null);
+  const [introRunKey, setIntroRunKey] = useState<number>(() => {
+    if (typeof window === 'undefined') return 0;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
+    return (activeSession?.messages.length ?? 0) === 0 ? 1 : 0;
+  });
+  const [introPhase, setIntroPhase] = useState<IntroPhase>(() =>
+    introRunKey > 0 ? 'draw' : 'idle'
+  );
+
+  useEffect(() => {
+    if (introRunKey === 0) return;
+    setIntroPhase('draw');
+
+    const glideTimer = window.setTimeout(() => {
+      setIntroPhase('glide');
+    }, 1100);
+
+    const materializeTimer = window.setTimeout(() => {
+      setIntroPhase('materialize');
+    }, 1840);
+
+    const idleTimer = window.setTimeout(() => {
+      setIntroPhase('idle');
+    }, 2720);
+
+    return () => {
+      window.clearTimeout(glideTimer);
+      window.clearTimeout(materializeTimer);
+      window.clearTimeout(idleTimer);
+    };
+  }, [introRunKey]);
+
+  const introClass = (defaultReveal = false): string => {
+    if (introPhase === 'draw' || introPhase === 'glide') return 'intro-hidden';
+    if (introPhase === 'materialize') return 'intro-materialize';
+    return defaultReveal ? 'glass-text-reveal' : '';
+  };
+
+  const introStyle = (delayMs: number): React.CSSProperties | undefined =>
+    introPhase === 'materialize' ? { animationDelay: `${delayMs}ms` } : undefined;
+
   // Composer, Image Mode, Streaming & Neural Audio State
   const [inputValue, setInputValue] = useState('');
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
@@ -614,6 +658,25 @@ export default function App() {
     setAttachments([]);
     setCreateImageMode(false);
   }, [activeSession, stopAudioPlayback]);
+
+  const handleReplayIntro = useCallback(() => {
+    setSettingsOpen(false);
+    setSettingsFocusSection(null);
+    stopAudioPlayback();
+    setActiveTab('chat');
+    if (activeSession && activeSession.messages.length > 0) {
+      const existingEmpty = sessions.find((s) => s.messages.length === 0);
+      if (existingEmpty) {
+        setActiveSessionId(existingEmpty.id);
+      } else {
+        const fresh = createEmptySession();
+        setSessions((prev) => [fresh, ...prev]);
+        setActiveSessionId(fresh.id);
+      }
+    }
+    setIntroPhase('draw');
+    setIntroRunKey((k) => k + 1);
+  }, [activeSession, sessions, stopAudioPlayback]);
 
   // Handle PWA Start Menu / Launcher Shortcuts (?action=new-chat / ?action=apk-portal)
   useEffect(() => {
@@ -1498,21 +1561,33 @@ export default function App() {
                 layout.isLandscapePhone ? 'py-2' : 'py-6'
               }`}
             >
-              <RabbitLogo
-                size={layout.isLandscapePhone ? 38 : 48}
-                isThinking
-                className="mb-3"
-              />
+              <div
+                ref={heroLogoRef}
+                className={`mb-3 inline-flex items-center justify-center transition-opacity duration-150 ${
+                  introPhase === 'draw' || introPhase === 'glide'
+                    ? 'opacity-0'
+                    : 'opacity-100'
+                }`}
+              >
+                <RabbitLogo
+                  size={layout.isLandscapePhone ? 38 : 48}
+                  isThinking={introPhase === 'idle'}
+                />
+              </div>
 
               <h1
-                className={`font-display font-semibold tracking-tight text-neutral-950 dark:text-white glass-text-reveal ${
+                style={introStyle(0)}
+                className={`font-display font-semibold tracking-tight text-neutral-950 dark:text-white ${introClass(true)} ${
                   layout.isLandscapePhone ? 'text-lg sm:text-xl' : 'text-2xl sm:text-3xl'
                 }`}
               >
                 {t.helloTitle}
               </h1>
 
-              <p className="mt-1.5 text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 max-w-md glass-text-reveal">
+              <p
+                style={introStyle(60)}
+                className={`mt-1.5 text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 max-w-md ${introClass(true)}`}
+              >
                 {t.createdByLabel} · {t.poweredByLabel} · {getModelDisplayName(selectedModel)}
               </p>
 
@@ -1524,12 +1599,13 @@ export default function App() {
                     { title: t.starterCodeTitle, prompt: t.starterCodePrompt },
                     { title: t.starterBrainstormTitle, prompt: t.starterBrainstormPrompt },
                     { title: t.starterNewsTitle, prompt: t.starterNewsPrompt },
-                  ].map((item) => (
+                  ].map((item, cardIdx) => (
                     <button
                       key={item.title}
                       type="button"
                       onClick={() => void sendMessage(item.prompt)}
-                      className="spring-tap p-3 rounded-2xl liquid-glass hover:bg-white/80 dark:hover:bg-white/[0.08] text-left min-h-[40px]"
+                      style={introStyle(120 + cardIdx * 60)}
+                      className={`spring-tap p-3 rounded-2xl liquid-glass hover:bg-white/80 dark:hover:bg-white/[0.08] text-left min-h-[40px] ${introClass()}`}
                     >
                       <div className="text-[11px] font-semibold text-neutral-900 dark:text-neutral-100 mb-0.5">
                         {item.title}
@@ -1847,9 +1923,10 @@ export default function App() {
 
       {/* Zero-Surroundings Bottom Floating Pill (100% transparent wrapper, no fade/blur bar) */}
       <div
+        style={introStyle(240)}
         className={`pointer-events-none absolute bottom-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 ${
           isSplitCluster ? 'pb-2.5 pt-1' : 'pb-safe pt-1'
-        }`}
+        } ${introClass()}`}
       >
         <FloatingInputPill
           value={inputValue}
@@ -2065,6 +2142,8 @@ export default function App() {
           onOpenIOSGuide={() => setIosGuideOpen(true)}
           isThinking={isStreaming}
           t={t}
+          introClassName={introClass()}
+          introStyle={introStyle(180)}
         />
       )}
 
@@ -2103,9 +2182,10 @@ export default function App() {
       <div className="relative flex-1 min-w-0 min-h-0 h-full overflow-hidden">
         {/* Transparent Top Header Overlay (messages scroll full-height behind buttons) */}
         <header
+          style={introStyle(120)}
           className={`pointer-events-none absolute top-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 flex items-center justify-between gap-2 ${
             isSplitCluster ? 'py-2' : 'pt-safe pb-1.5'
-          }`}
+          } ${introClass()}`}
         >
           <div className="pointer-events-auto flex items-center gap-1.5 min-w-0">
             {(isMobilePortrait || (isDesktop && !desktopSidebarOpen)) && (
@@ -2288,7 +2368,10 @@ export default function App() {
               <div className="h-full min-h-0 rounded-2xl bg-white/30 dark:bg-[#131314]/45 overflow-hidden flex flex-col">
                 {chatWorkspace}
               </div>
-              <div className="h-full min-h-0 pt-12 flex flex-col">
+              <div
+                style={introStyle(180)}
+                className={`h-full min-h-0 pt-12 flex flex-col ${introClass()}`}
+              >
                 {splitClusterToolsPane}
               </div>
             </div>
@@ -2329,6 +2412,7 @@ export default function App() {
         hasServerKey={hasServerKey}
         fallbackApiKey={fallbackApiKey}
         onChangeFallbackApiKey={handleChangeFallbackApiKey}
+        onReplayIntro={handleReplayIntro}
       />
 
       <MapNoticeModal
@@ -2364,6 +2448,12 @@ export default function App() {
       />
 
       <IOSInstallModal isOpen={iosGuideOpen} onClose={() => setIosGuideOpen(false)} />
+
+      <StartupIntroOverlay
+        phase={introPhase}
+        runKey={introRunKey}
+        heroLogoRef={heroLogoRef}
+      />
     </div>
   );
 }

@@ -341,11 +341,81 @@
   background: rgba(128, 128, 134, 0.45);
 }
 
+/* Startup entrance animations */
+@keyframes rabbitStrokeDraw {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes rabbitStrokeShimmer {
+  0% {
+    transform: translateX(-115%) rotate(14deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.72;
+  }
+  75% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(135%) rotate(14deg);
+    opacity: 0;
+  }
+}
+
+@keyframes introMaterialize {
+  0% {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translateY(0px);
+  }
+}
+
+.intro-stroke-1 {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: rabbitStrokeDraw 0.62s cubic-bezier(0.38, 0.05, 0.25, 1) 0s forwards;
+}
+
+.intro-stroke-2 {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: rabbitStrokeDraw 0.70s cubic-bezier(0.28, 0.05, 0.22, 1) 0.40s forwards;
+}
+
+.intro-stroke-shimmer {
+  animation: rabbitStrokeShimmer 1.05s cubic-bezier(0.22, 1, 0.36, 1) 0.08s forwards;
+}
+
+.intro-hidden {
+  opacity: 0 !important;
+  filter: blur(8px);
+  pointer-events: none !important;
+}
+
+.intro-materialize {
+  animation: introMaterialize 0.50s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .water-ripple-active::after,
   .glass-text-reveal,
   .rabbit-galaxy-anim,
-  .wake-ripple-ring {
+  .wake-ripple-ring,
+  .intro-stroke-1,
+  .intro-stroke-2,
+  .intro-stroke-shimmer,
+  .intro-materialize {
     animation: none !important;
     filter: none !important;
     transform: none !important;

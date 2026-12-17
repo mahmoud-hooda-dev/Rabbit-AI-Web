@@ -178,6 +178,7 @@ export interface UITranslations {
   system: string;
   light: string;
   dark: string;
+  replayIntro: string;
   wakeWordLabel: string;
   wakeWordDesc: string;
   backupLabel: string;
@@ -264,6 +265,7 @@ const EN_STRINGS: UITranslations = {
   system: 'System',
   light: 'Light',
   dark: 'Dark',
+  replayIntro: 'Replay Intro',
   wakeWordLabel: '"Hey Rabbit" Wake Word',
   wakeWordDesc: 'Listen hands-free and trigger Rabbit AI by voice.',
   backupLabel: 'Portable Chat Backup & Sync',
