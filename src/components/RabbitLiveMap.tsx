@@ -1,23 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APIProvider,
-  AdvancedMarker,
-  Map as GoogleMap,
-  Pin,
-  useMap,
-  useMapsLibrary,
-  type MapMouseEvent,
-} from '@vis.gl/react-google-maps';
+  LngLatBounds,
+  Map as MapLibreMap,
+  Marker,
+  type GeoJSONSource,
+  type LngLatLike,
+  type MapLayerMouseEvent,
+  type StyleSpecification,
+} from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   AlertTriangle,
   ArrowLeft,
-  ArrowUpDown,
   Box,
   ChevronDown,
   ChevronUp,
   Clock,
-  Crosshair,
   Loader2,
+  LocateFixed,
   MapPin,
   Minus,
   Navigation,
@@ -30,11 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { RABBIT_MOBILITY_TIERS } from '../models';
-import type { MapModeId, RabbitTierId, TripLocation } from '../types';
-import {
-  isQuotaExhaustedError,
-  useAutocompleteSuggestions,
-} from '../hooks/useAutocompleteSuggestions';
+import type { MapModeId, RabbitTierId } from '../types';
 
 interface RabbitLiveMapProps {
   isOnline: boolean;
@@ -44,14 +40,30 @@ interface RabbitLiveMapProps {
   onBackToChat: () => void;
 }
 
-interface RouteSummaryData {
-  distanceMeters: number;
-  durationMillis: number;
-  staticDurationMillis?: number;
+interface Coordinates {
+  lat: number;
+  lng: number;
+  accuracy?: number;
 }
 
-const DEFAULT_CENTER = { lat: 30.0444, lng: 31.2357 }; // Cairo, Egypt (Rabbit Mobility)
-const DEMO_MAP_ID = 'DEMO_MAP_ID';
+interface PlaceSuggestion {
+  id: string;
+  name: string;
+  subtitle: string;
+  typeLabel?: string;
+  lat: number;
+  lng: number;
+  source: 'photon' | 'nominatim';
+}
+
+interface RouteData {
+  distanceMeters: number;
+  durationSeconds: number;
+  coordinates: Array<[number, number]>;
+  isFallbackStraightLine?: boolean;
+}
+
+const DEFAULT_FALLBACK_CENTER: [number, number] = [31.2357, 30.0444]; // Cairo [lng, lat]
 
 const MAP_MODES: Array<{ id: MapModeId; label: string }> = [
   { id: 'roadmap', label: 'Normal' },
@@ -60,60 +72,476 @@ const MAP_MODES: Array<{ id: MapModeId; label: string }> = [
   { id: 'hybrid', label: 'Hybrid' },
 ];
 
-function formatDurationMinutes(ms: number): string {
-  const totalMins = Math.max(1, Math.round(ms / 60000));
+const BASE_LAYER_IDS = {
+  normalLight: 'layer-normal-light',
+  normalDark: 'layer-normal-dark',
+  satellite: 'layer-satellite',
+  terrain: 'layer-terrain',
+  terrainHillshade: 'layer-terrain-hillshade',
+  hybridLabels: 'layer-hybrid-labels',
+} as const;
+
+function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): StyleSpecification {
+  const showNormalLight = initialMode === 'roadmap' && !isDark;
+  const showNormalDark = initialMode === 'roadmap' && isDark;
+  const showSatellite = initialMode === 'satellite' || initialMode === 'hybrid';
+  const showTerrain = initialMode === 'terrain';
+  const showHybridLabels = initialMode === 'hybrid';
+
+  return {
+    version: 8,
+    name: 'Rabbit Mobility Multi-Mode Map',
+    sources: {
+      'carto-voyager': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+          'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+          'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© OpenStreetMap © CARTO',
+      },
+      'carto-dark': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+          'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+          'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© OpenStreetMap © CARTO',
+      },
+      'esri-satellite': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© Esri, Maxar, Earthstar Geographics',
+      },
+      'opentopomap': {
+        type: 'raster',
+        tiles: [
+          'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
+          'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
+          'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+        ],
+        tileSize: 256,
+        maxzoom: 17,
+        attribution: '© OpenStreetMap © OpenTopoMap (CC-BY-SA)',
+      },
+      'carto-labels': {
+        type: 'raster',
+        tiles: [
+          'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}.png',
+          'https://b.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}.png',
+          'https://c.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}.png',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© CARTO',
+      },
+      'terrain-dem': {
+        type: 'raster-dem',
+        tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        encoding: 'terrarium',
+        maxzoom: 15,
+      },
+      'gps-accuracy-source': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
+      'route-source': {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: [],
+        },
+      },
+    },
+    layers: [
+      {
+        id: 'background-base',
+        type: 'background',
+        paint: {
+          'background-color': isDark ? '#0a0a0c' : '#e8ecf0',
+        },
+      },
+      {
+        id: BASE_LAYER_IDS.normalLight,
+        type: 'raster',
+        source: 'carto-voyager',
+        layout: { visibility: showNormalLight ? 'visible' : 'none' },
+      },
+      {
+        id: BASE_LAYER_IDS.normalDark,
+        type: 'raster',
+        source: 'carto-dark',
+        layout: { visibility: showNormalDark ? 'visible' : 'none' },
+      },
+      {
+        id: BASE_LAYER_IDS.satellite,
+        type: 'raster',
+        source: 'esri-satellite',
+        layout: { visibility: showSatellite ? 'visible' : 'none' },
+      },
+      {
+        id: BASE_LAYER_IDS.terrain,
+        type: 'raster',
+        source: 'opentopomap',
+        layout: { visibility: showTerrain ? 'visible' : 'none' },
+      },
+      {
+        id: BASE_LAYER_IDS.terrainHillshade,
+        type: 'hillshade',
+        source: 'terrain-dem',
+        layout: { visibility: showTerrain ? 'visible' : 'none' },
+        paint: {
+          'hillshade-exaggeration': 0.45,
+          'hillshade-shadow-color': 'rgba(15, 23, 42, 0.55)',
+          'hillshade-highlight-color': 'rgba(255, 255, 255, 0.45)',
+        },
+      },
+      {
+        id: BASE_LAYER_IDS.hybridLabels,
+        type: 'raster',
+        source: 'carto-labels',
+        layout: { visibility: showHybridLabels ? 'visible' : 'none' },
+      },
+      {
+        id: 'gps-accuracy-fill',
+        type: 'fill',
+        source: 'gps-accuracy-source',
+        paint: {
+          'fill-color': '#0ea5e9',
+          'fill-opacity': 0.14,
+        },
+      },
+      {
+        id: 'gps-accuracy-outline',
+        type: 'line',
+        source: 'gps-accuracy-source',
+        paint: {
+          'line-color': '#38bdf8',
+          'line-width': 1.5,
+          'line-opacity': 0.55,
+        },
+      },
+      {
+        id: 'route-line-casing',
+        type: 'line',
+        source: 'route-source',
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': '#0f172a',
+          'line-width': 8,
+          'line-opacity': 0.35,
+        },
+      },
+      {
+        id: 'route-line-glow',
+        type: 'line',
+        source: 'route-source',
+        layout: {
+          'line-join': 'round',
+          'line-cap': 'round',
+        },
+        paint: {
+          'line-color': '#14b8a6',
+          'line-width': 5,
+          'line-opacity': 0.95,
+        },
+      },
+    ],
+  };
+}
+
+function createCirclePolygon(
+  lng: number,
+  lat: number,
+  radiusMeters: number,
+  points = 48
+): {
+  type: 'Feature';
+  properties: Record<string, never>;
+  geometry: {
+    type: 'Polygon';
+    coordinates: Array<Array<[number, number]>>;
+  };
+} {
+  const clampedRadius = Math.max(15, Math.min(radiusMeters, 5000));
+  const coords: Array<[number, number]> = [];
+  const distanceX = clampedRadius / (111320 * Math.cos((lat * Math.PI) / 180));
+  const distanceY = clampedRadius / 110540;
+
+  for (let i = 0; i <= points; i++) {
+    const theta = (i / points) * (2 * Math.PI);
+    const x = distanceX * Math.cos(theta);
+    const y = distanceY * Math.sin(theta);
+    coords.push([lng + x, lat + y]);
+  }
+
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: {
+      type: 'Polygon',
+      coordinates: [coords],
+    },
+  };
+}
+
+function haversineDistanceMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number
+): number {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDurationMinutes(seconds: number): string {
+  const totalMins = Math.max(1, Math.round(seconds / 60));
   if (totalMins < 60) return `${totalMins} min`;
   const hrs = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
   return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
 }
 
-function formatDistance(meters: number): string {
-  if (meters < 1000) return `${Math.round(meters)} m`;
+function formatDistanceKm(meters: number): string {
+  if (meters < 1000) return `${(meters / 1000).toFixed(2)} km`;
   return `${(meters / 1000).toFixed(1)} km`;
 }
 
-function calculateCostEgp(durationMs: number, ratePerMin: number): number {
-  const exactMinutes = Math.max(1, durationMs / 60000);
+function calculateCostEgp(durationSeconds: number, ratePerMin: number): number {
+  const exactMinutes = Math.max(1, durationSeconds / 60);
   return Number((exactMinutes * ratePerMin).toFixed(2));
 }
 
-async function reverseGeocodeViaProxy(
+function formatPhotonSuggestion(feature: {
+  geometry?: { coordinates?: [number, number] };
+  properties?: Record<string, string | number | undefined>;
+}): PlaceSuggestion | null {
+  const coords = feature.geometry?.coordinates;
+  if (!coords || coords.length < 2) return null;
+  const [lng, lat] = coords;
+  const p = feature.properties ?? {};
+  const name =
+    String(p.name || p.street || p.city || p.state || p.country || '').trim() ||
+    `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+
+  const parts = [
+    p.street && p.street !== name ? String(p.street) : '',
+    p.district ? String(p.district) : '',
+    p.city && p.city !== name ? String(p.city) : '',
+    p.state && p.state !== p.city ? String(p.state) : '',
+    p.country ? String(p.country) : '',
+  ].filter(Boolean);
+
+  return {
+    id: `photon_${p.osm_id ?? `${lat}_${lng}`}_${Math.random().toString(36).slice(2, 6)}`,
+    name,
+    subtitle: parts.slice(0, 3).join(', ') || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+    typeLabel: typeof p.osm_value === 'string' ? p.osm_value.replace(/_/g, ' ') : undefined,
+    lat,
+    lng,
+    source: 'photon',
+  };
+}
+
+interface NominatimItem {
+  place_id?: number;
+  lat: string;
+  lon: string;
+  name?: string;
+  display_name: string;
+  type?: string;
+  address?: {
+    road?: string;
+    neighbourhood?: string;
+    suburb?: string;
+    city?: string;
+    town?: string;
+    state?: string;
+    country?: string;
+  };
+}
+
+function formatNominatimSuggestion(item: NominatimItem): PlaceSuggestion {
+  const lat = Number(item.lat);
+  const lng = Number(item.lon);
+  const split = item.display_name.split(',').map((s) => s.trim());
+  const name = item.name?.trim() || split[0] || item.display_name;
+  const subtitle = split.slice(1, 4).join(', ') || item.display_name;
+  return {
+    id: `nom_${item.place_id ?? `${lat}_${lng}`}`,
+    name,
+    subtitle,
+    typeLabel: item.type?.replace(/_/g, ' '),
+    lat,
+    lng,
+    source: 'nominatim',
+  };
+}
+
+async function searchPlacesWithFallback(
+  query: string,
+  biasLat: number,
+  biasLng: number,
+  signal: AbortSignal
+): Promise<PlaceSuggestion[]> {
+  // Primary: Photon geocoding API biased near the user's real GPS location
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6&lat=${encodeURIComponent(biasLat)}&lon=${encodeURIComponent(biasLng)}`;
+    const res = await fetch(photonUrl, { signal });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: [number, number] };
+          properties?: Record<string, string | number | undefined>;
+        }>;
+      };
+      const items = (data.features ?? [])
+        .map(formatPhotonSuggestion)
+        .filter((x): x is PlaceSuggestion => x !== null);
+      if (items.length > 0) {
+        return items;
+      }
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+  }
+
+  // Fallback: OpenStreetMap Nominatim (Egypt-focused)
+  const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(query)}&countrycodes=eg&limit=6&addressdetails=1`;
+  const nomRes = await fetch(nomUrl, { signal });
+  if (!nomRes.ok) return [];
+  const nomData = (await nomRes.json()) as NominatimItem[];
+  return nomData.map(formatNominatimSuggestion);
+}
+
+async function reverseGeocodeFree(
   lat: number,
   lng: number,
   languageCode: string
 ): Promise<string> {
   try {
     const res = await fetch(
-      `/api/geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&lang=${encodeURIComponent(languageCode)}`
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=${encodeURIComponent(languageCode)}`
     );
-    if (res.status === 429) {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-      return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    if (!res.ok) return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const data = (await res.json()) as { name?: string; display_name?: string };
+    if (data.name) return data.name;
+    if (data.display_name) {
+      return data.display_name.split(',').slice(0, 3).join(',').trim();
     }
-    if (!res.ok) {
-      return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    }
-    const data = (await res.json()) as {
-      address?: string;
-      status?: string;
-    };
-    if (data.status === 'OVER_QUERY_LIMIT' || data.status === 'RESOURCE_EXHAUSTED') {
-      window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-    }
-    return data.address?.trim() || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   } catch {
     return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
   }
+}
+
+async function fetchOsrmRoute(
+  origin: Coordinates,
+  destination: Coordinates,
+  signal: AbortSignal
+): Promise<RouteData> {
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${origin.lng},${origin.lat};${destination.lng},${destination.lat}?overview=full&geometries=geojson`;
+    const res = await fetch(url, { signal });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        code?: string;
+        routes?: Array<{
+          distance: number;
+          duration: number;
+          geometry?: { coordinates?: Array<[number, number]> };
+        }>;
+      };
+      const primary = data.routes?.[0];
+      if (primary && primary.geometry?.coordinates?.length) {
+        return {
+          distanceMeters: primary.distance,
+          durationSeconds: primary.duration,
+          coordinates: primary.geometry.coordinates,
+        };
+      }
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') throw err;
+  }
+
+  // Clean fallback estimate if OSRM is unreachable
+  const straightMeters = haversineDistanceMeters(
+    origin.lat,
+    origin.lng,
+    destination.lat,
+    destination.lng
+  );
+  const roadMeters = straightMeters * 1.28;
+  const estSeconds = (roadMeters / 1000 / 32) * 3600; // ~32 km/h urban avg
+  return {
+    distanceMeters: roadMeters,
+    durationSeconds: estSeconds,
+    coordinates: [
+      [origin.lng, origin.lat],
+      [destination.lng, destination.lat],
+    ],
+    isFallbackStraightLine: true,
+  };
+}
+
+function createUserLocationMarkerElement(): HTMLElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'rabbit-gps-marker';
+  wrapper.setAttribute('aria-label', 'Your live GPS location');
+  wrapper.innerHTML = `
+    <span class="rabbit-gps-pulse"></span>
+    <span class="rabbit-gps-core"></span>
+  `;
+  return wrapper;
+}
+
+function createDestinationPinElement(): HTMLElement {
+  const el = document.createElement('div');
+  el.className = 'rabbit-dest-pin';
+  el.setAttribute('aria-label', 'Selected destination');
+  el.innerHTML = `
+    <svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M14 0C6.268 0 0 6.268 0 14c0 10.5 14 22 14 22s14-11.5 14-22C28 6.268 21.732 0 14 0z" fill="#a855f7"/>
+      <path d="M14 1.5C7.096 1.5 1.5 7.096 1.5 14c0 9.15 11.17 19.35 12.5 20.52C15.33 33.35 26.5 23.15 26.5 14 26.5 7.096 20.904 1.5 14 1.5z" stroke="rgba(255,255,255,0.65)" stroke-width="1.5"/>
+      <circle cx="14" cy="14" r="5" fill="#ffffff"/>
+    </svg>
+  `;
+  return el;
 }
 
 /* -------------------------------------------------------------------------- */
 /* Offline Mode Trip Calculator                                                */
 /* -------------------------------------------------------------------------- */
 
-const OfflineTripCalculator: React.FC<{
-  onBackToChat: () => void;
-}> = ({ onBackToChat }) => {
+const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
+  onBackToChat,
+}) => {
   const [selectedTier, setSelectedTier] = useState<RabbitTierId>('standard');
   const [minutes, setMinutes] = useState(15);
 
@@ -231,7 +659,7 @@ const OfflineTripCalculator: React.FC<{
           </div>
           <div className="text-right text-[11px] text-neutral-500 dark:text-neutral-400">
             <div>Offline calc</div>
-            <div>No live traffic</div>
+            <div>No live routing</div>
           </div>
         </div>
       </div>
@@ -240,718 +668,730 @@ const OfflineTripCalculator: React.FC<{
 };
 
 /* -------------------------------------------------------------------------- */
-/* Map Camera / 3D / Zoom Controller                                           */
+/* Main MapLibre GL JS Live Map                                                */
 /* -------------------------------------------------------------------------- */
 
-const MapCameraController: React.FC<{
-  mapMode: MapModeId;
-  is3D: boolean;
-  heading: number;
-  focusTarget: { lat: number; lng: number; zoom?: number; seq: number } | null;
-}> = ({ mapMode, is3D, heading, focusTarget }) => {
-  const map = useMap();
+export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
+  isOnline,
+  isDark,
+  languageCode,
+  onSendTripToAI,
+  onBackToChat,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const userMarkerRef = useRef<Marker | null>(null);
+  const destMarkerRef = useRef<Marker | null>(null);
+  const hasCenteredOnGpsRef = useRef(false);
+  const watchIdRef = useRef<number | null>(null);
+  const is3DRef = useRef(false);
+  const isDarkRef = useRef(isDark);
+  const mapModeRef = useRef<MapModeId>('roadmap');
+
+  const [mapReady, setMapReady] = useState(false);
+  const [mapMode, setMapMode] = useState<MapModeId>('roadmap');
+  const [is3D, setIs3D] = useState(false);
+  const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [selectedTier, setSelectedTier] = useState<RabbitTierId>('standard');
+
+  // GPS State
+  const [userGps, setUserGps] = useState<Coordinates | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'locating' | 'active' | 'denied' | 'error'>(
+    'locating'
+  );
+  const [gpsBannerDismissed, setGpsBannerDismissed] = useState(false);
+
+  // Search & Autocomplete State
+  const [searchQuery, setSearchQuery] = useState('');
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const skipNextSearchRef = useRef(false);
+
+  // Destination & OSRM Route State
+  const [destination, setDestination] = useState<{
+    lat: number;
+    lng: number;
+    label: string;
+    subtitle?: string;
+  } | null>(null);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const [routeData, setRouteData] = useState<RouteData | null>(null);
+  const [routeError, setRouteError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!map) return;
-    map.setMapTypeId(mapMode);
-  }, [map, mapMode]);
+    is3DRef.current = is3D;
+  }, [is3D]);
 
   useEffect(() => {
-    if (!map) return;
-    try {
-      map.setTilt(is3D ? 45 : 0);
-      map.setHeading(is3D ? heading : 0);
-    } catch {
-      // Some raster zoom levels gracefully ignore tilt/heading until zoomed in
-    }
-  }, [map, is3D, heading]);
+    isDarkRef.current = isDark;
+  }, [isDark]);
 
   useEffect(() => {
-    if (!map || !focusTarget) return;
-    map.panTo({ lat: focusTarget.lat, lng: focusTarget.lng });
-    if (focusTarget.zoom != null) {
-      map.setZoom(focusTarget.zoom);
-    }
-    if (is3D) {
-      try {
-        map.setTilt(45);
-        map.setHeading(heading);
-      } catch {
-        // ignore if unsupported at current zoom
-      }
-    }
-  }, [map, focusTarget, is3D, heading]);
+    mapModeRef.current = mapMode;
+  }, [mapMode]);
 
-  return null;
-};
-
-/* -------------------------------------------------------------------------- */
-/* Traffic-Aware Route Renderer (Modern Routes Library)                        */
-/* -------------------------------------------------------------------------- */
-
-const TrafficRouteLayer: React.FC<{
-  origin: TripLocation | null;
-  destination: TripLocation | null;
-  onRouteLoading: (loading: boolean) => void;
-  onRouteResult: (summary: RouteSummaryData | null, error: string | null) => void;
-}> = ({ origin, destination, onRouteLoading, onRouteResult }) => {
-  const map = useMap();
-  const routesLib = useMapsLibrary('routes');
-
-  const polylinesRef = useRef<google.maps.Polyline[]>([]);
-  const lastFetchedKeyRef = useRef<string | null>(null);
-  const onRouteLoadingRef = useRef(onRouteLoading);
-  const onRouteResultRef = useRef(onRouteResult);
-
-  useEffect(() => {
-    onRouteLoadingRef.current = onRouteLoading;
-    onRouteResultRef.current = onRouteResult;
-  });
-
-  const originKey = origin ? `${origin.lat.toFixed(6)},${origin.lng.toFixed(6)}` : '';
-  const destinationKey = destination
-    ? `${destination.lat.toFixed(6)},${destination.lng.toFixed(6)}`
-    : '';
-
-  useEffect(() => {
-    if (!originKey || !destinationKey) {
-      polylinesRef.current.forEach((p) => p.setMap(null));
-      polylinesRef.current = [];
-      lastFetchedKeyRef.current = null;
-      onRouteLoadingRef.current(false);
-      onRouteResultRef.current(null, null);
-      return;
-    }
-
-    if (!routesLib || !map || !origin || !destination) return;
-
-    const requestKey = `${originKey}->${destinationKey}:DRIVING_TRAFFIC`;
-    if (lastFetchedKeyRef.current === requestKey) {
-      polylinesRef.current.forEach((p) => {
-        if (p.getMap() !== map) p.setMap(map);
-      });
-      return;
-    }
-
-    let cancelled = false;
-    polylinesRef.current.forEach((p) => p.setMap(null));
-    polylinesRef.current = [];
-    lastFetchedKeyRef.current = requestKey;
-
-    onRouteLoadingRef.current(true);
-    onRouteResultRef.current(null, null);
-
-    const request: google.maps.routes.ComputeRoutesRequest = {
-      origin: { lat: origin.lat, lng: origin.lng },
-      destination: { lat: destination.lat, lng: destination.lng },
-      travelMode: 'DRIVING',
-      routingPreference: 'TRAFFIC_AWARE',
-      extraComputations: ['TRAFFIC_ON_POLYLINE'],
-      fields: [
-        'path',
-        'speedPaths',
-        'distanceMeters',
-        'durationMillis',
-        'staticDurationMillis',
-        'viewport',
-        'legs',
-      ],
-    };
-
-    routesLib.Route.computeRoutes(request)
-      .then(({ routes }) => {
-        if (cancelled) return;
-        onRouteLoadingRef.current(false);
-        const primaryRoute = routes?.[0];
-        if (!primaryRoute) {
-          onRouteResultRef.current(null, 'No driving route found between these points.');
-          return;
+  // Apply layer visibility for mode + Light/Dark without touching camera or 3D terrain!
+  const applyLayerVisibility = useCallback(
+    (map: MapLibreMap, mode: MapModeId, dark: boolean) => {
+      const setVis = (id: string, visible: boolean) => {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, 'visibility', visible ? 'visible' : 'none');
         }
+      };
 
-        const newPolylines = primaryRoute.createPolylines();
-        newPolylines.forEach((polyline: google.maps.Polyline) => {
-          const currentOpts = {
-            strokeWeight: 5,
-            strokeOpacity: 0.92,
-          };
-          polyline.setOptions(
-            polyline.get('strokeColor')
-              ? currentOpts
-              : { ...currentOpts, strokeColor: '#14b8a6' }
-          );
-          polyline.setMap(map);
-        });
-        polylinesRef.current = newPolylines;
+      setVis(BASE_LAYER_IDS.normalLight, mode === 'roadmap' && !dark);
+      setVis(BASE_LAYER_IDS.normalDark, mode === 'roadmap' && dark);
+      setVis(BASE_LAYER_IDS.satellite, mode === 'satellite' || mode === 'hybrid');
+      setVis(BASE_LAYER_IDS.terrain, mode === 'terrain');
+      setVis(BASE_LAYER_IDS.terrainHillshade, mode === 'terrain');
+      setVis(BASE_LAYER_IDS.hybridLabels, mode === 'hybrid');
 
-        if (primaryRoute.viewport) {
-          map.fitBounds(primaryRoute.viewport, {
-            top: 90,
-            right: 40,
-            bottom: 240,
-            left: 40,
+      if (map.getLayer('background-base')) {
+        map.setPaintProperty('background-base', 'background-color', dark ? '#0a0a0c' : '#e8ecf0');
+      }
+      if (map.getLayer('route-line-casing')) {
+        map.setPaintProperty(
+          'route-line-casing',
+          'line-color',
+          dark || mode === 'satellite' || mode === 'hybrid' ? '#000000' : '#ffffff'
+        );
+        map.setPaintProperty(
+          'route-line-casing',
+          'line-opacity',
+          dark || mode === 'satellite' || mode === 'hybrid' ? 0.55 : 0.78
+        );
+      }
+    },
+    []
+  );
+
+  // Initialize MapLibre GL JS Map
+  useEffect(() => {
+    if (!isOnline || !containerRef.current || mapRef.current) return;
+
+    const map = new MapLibreMap({
+      container: containerRef.current,
+      style: buildPersistentMapStyle(isDarkRef.current, mapModeRef.current),
+      center: DEFAULT_FALLBACK_CENTER,
+      zoom: 12,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 85,
+      attributionControl: { compact: true },
+      dragRotate: true,
+      touchZoomRotate: true,
+      touchPitch: true,
+      pitchWithRotate: true,
+    });
+
+    mapRef.current = map;
+
+    map.on('load', () => {
+      setMapReady(true);
+      applyLayerVisibility(map, mapModeRef.current, isDarkRef.current);
+      if (is3DRef.current && map.getSource('terrain-dem')) {
+        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.4 });
+      }
+    });
+
+    map.on('click', async (e: MapLayerMouseEvent) => {
+      const lat = e.lngLat.lat;
+      const lng = e.lngLat.lng;
+      const tempLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      setDestination({ lat, lng, label: tempLabel });
+      skipNextSearchRef.current = true;
+      setSearchQuery(tempLabel);
+      setDropdownOpen(false);
+
+      const resolved = await reverseGeocodeFree(lat, lng, languageCode);
+      setDestination((prev) =>
+        prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
+          ? { ...prev, label: resolved }
+          : prev
+      );
+      setSearchQuery((prev) => (prev === tempLabel ? resolved : prev));
+    });
+
+    return () => {
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+      destMarkerRef.current?.remove();
+      destMarkerRef.current = null;
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+  }, [isOnline, applyLayerVisibility, languageCode]);
+
+  // Synchronize layer visibility on Mode or Light/Dark switch (camera/zoom/pitch/3D untouched)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    applyLayerVisibility(map, mapMode, isDark);
+  }, [mapMode, isDark, mapReady, applyLayerVisibility]);
+
+  // Independent 3D Mode Toggle (works in Normal, Satellite, Terrain, AND Hybrid!)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    if (is3D) {
+      map.dragRotate.enable();
+      map.touchPitch.enable();
+      map.touchZoomRotate.enable();
+      if (map.getSource('terrain-dem')) {
+        map.setTerrain({ source: 'terrain-dem', exaggeration: 1.4 });
+      }
+      map.easeTo({
+        pitch: 60,
+        bearing: -15,
+        duration: 850,
+        easing: (t: number) => 1 - Math.pow(1 - t, 3),
+      });
+    } else {
+      map.setTerrain(null);
+      map.easeTo({
+        pitch: 0,
+        bearing: 0,
+        duration: 700,
+        easing: (t: number) => 1 - Math.pow(1 - t, 3),
+      });
+    }
+  }, [is3D, mapReady]);
+
+  // Real User GPS Tracking via watchPosition
+  const startGpsWatch = useCallback(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsStatus('error');
+      return;
+    }
+
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+
+    setGpsStatus('locating');
+    setGpsBannerDismissed(false);
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const next: Coordinates = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        };
+        setUserGps(next);
+        setGpsStatus('active');
+
+        const map = mapRef.current;
+        if (map && !hasCenteredOnGpsRef.current) {
+          hasCenteredOnGpsRef.current = true;
+          map.flyTo({
+            center: [next.lng, next.lat],
+            zoom: 14,
+            pitch: is3DRef.current ? 60 : 0,
+            bearing: is3DRef.current ? -15 : 0,
+            duration: 1100,
           });
         }
-
-        onRouteResultRef.current(
-          {
-            distanceMeters: primaryRoute.distanceMeters ?? 0,
-            durationMillis: primaryRoute.durationMillis ?? 0,
-            staticDurationMillis: primaryRoute.staticDurationMillis ?? undefined,
-          },
-          null
-        );
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        onRouteLoadingRef.current(false);
-        if (isQuotaExhaustedError(err)) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsStatus('denied');
+        } else {
+          setGpsStatus('error');
         }
-        onRouteResultRef.current(
-          null,
-          err instanceof Error
-            ? err.message
-            : 'Unable to calculate live traffic route right now.'
-        );
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [routesLib, map, originKey, destinationKey, origin, destination]);
-
-  useEffect(() => {
-    return () => {
-      polylinesRef.current.forEach((p) => p.setMap(null));
-      polylinesRef.current = [];
-    };
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 15000,
+      }
+    );
   }, []);
 
-  return null;
-};
+  useEffect(() => {
+    if (!isOnline) return;
+    startGpsWatch();
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, [isOnline, startGpsWatch]);
 
-/* -------------------------------------------------------------------------- */
-/* Autocomplete Place Input                                                    */
-/* -------------------------------------------------------------------------- */
+  // Update pulsing live GPS marker & accuracy radius circle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !userGps) return;
 
-const PlaceAutocompleteInput: React.FC<{
-  label: string;
-  placeholder: string;
-  value: string;
-  activeTarget: boolean;
-  onFocusTarget: () => void;
-  onValueChange: (val: string) => void;
-  onSelectPlace: (loc: TripLocation) => void;
-  onClear: () => void;
-  pinColorClass: string;
-  languageCode: string;
-  biasCenter: { lat: number; lng: number };
-  trailingAction?: React.ReactNode;
-}> = ({
-  label,
-  placeholder,
-  value,
-  activeTarget,
-  onFocusTarget,
-  onValueChange,
-  onSelectPlace,
-  onClear,
-  pinColorClass,
-  languageCode,
-  biasCenter,
-  trailingAction,
-}) => {
-  const placesLib = useMapsLibrary('places');
-  const [isOpen, setIsOpen] = useState(false);
-  const [resolving, setResolving] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+    if (!userMarkerRef.current) {
+      userMarkerRef.current = new Marker({
+        element: createUserLocationMarkerElement(),
+        anchor: 'center',
+      })
+        .setLngLat([userGps.lng, userGps.lat])
+        .addTo(map);
+    } else {
+      userMarkerRef.current.setLngLat([userGps.lng, userGps.lat]);
+    }
 
-  const { suggestions, isLoading, error, retry, resetSession } =
-    useAutocompleteSuggestions(
-      value,
-      {
-        language: languageCode,
-        region: 'EG',
-        locationBias: { center: biasCenter, radius: 45000 },
+    const src = map.getSource('gps-accuracy-source') as GeoJSONSource | undefined;
+    if (src) {
+      src.setData({
+        type: 'FeatureCollection',
+        features: [
+          createCirclePolygon(userGps.lng, userGps.lat, userGps.accuracy ?? 45),
+        ],
+      });
+    }
+  }, [userGps, mapReady]);
+
+  // Update destination pin marker
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    if (!destination) {
+      destMarkerRef.current?.remove();
+      destMarkerRef.current = null;
+      return;
+    }
+
+    if (!destMarkerRef.current) {
+      destMarkerRef.current = new Marker({
+        element: createDestinationPinElement(),
+        anchor: 'bottom',
+      })
+        .setLngLat([destination.lng, destination.lat])
+        .addTo(map);
+    } else {
+      destMarkerRef.current.setLngLat([destination.lng, destination.lat]);
+    }
+  }, [destination, mapReady]);
+
+  // Effective route origin: always prefer real GPS `[lon, lat]`, fallback cleanly to Cairo
+  const effectiveOrigin: Coordinates = useMemo(
+    () =>
+      userGps ?? {
+        lat: DEFAULT_FALLBACK_CENTER[1],
+        lng: DEFAULT_FALLBACK_CENTER[0],
       },
-      isOpen
-    );
+    [userGps]
+  );
 
+  // Calculate live route via free OSRM API whenever origin or destination updates
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map) return;
+
+    const src = map.getSource('route-source') as GeoJSONSource | undefined;
+
+    if (!destination) {
+      src?.setData({ type: 'FeatureCollection', features: [] });
+      setRouteData(null);
+      setRouteError(null);
+      setRouteLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setRouteLoading(true);
+    setRouteError(null);
+
+    fetchOsrmRoute(effectiveOrigin, destination, controller.signal)
+      .then((route) => {
+        if (controller.signal.aborted) return;
+        setRouteData(route);
+        setRouteLoading(false);
+
+        const activeSrc = mapRef.current?.getSource('route-source') as
+          | GeoJSONSource
+          | undefined;
+        activeSrc?.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: {
+                type: 'LineString',
+                coordinates: route.coordinates,
+              },
+            },
+          ],
+        });
+
+        // Fit map neatly to show both user GPS origin and destination route
+        if (route.coordinates.length >= 2) {
+          const bounds = new LngLatBounds(
+            route.coordinates[0] as LngLatLike,
+            route.coordinates[0] as LngLatLike
+          );
+          for (const pt of route.coordinates) {
+            bounds.extend(pt as LngLatLike);
+          }
+          mapRef.current?.fitBounds(bounds, {
+            padding: { top: 130, right: 64, bottom: 230, left: 64 },
+            pitch: is3DRef.current ? 60 : 0,
+            bearing: is3DRef.current ? -15 : 0,
+            maxZoom: 16,
+            duration: 1000,
+          });
+        }
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setRouteLoading(false);
+        setRouteError('Could not calculate driving route right now.');
+      });
+
+    return () => controller.abort();
+  }, [
+    effectiveOrigin.lat,
+    effectiveOrigin.lng,
+    destination?.lat,
+    destination?.lng,
+    mapReady,
+  ]);
+
+  // Debounced (300ms) real location search via Photon (fallback: Nominatim Egypt)
+  useEffect(() => {
+    if (!isOnline) return;
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSuggestions([]);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      searchPlacesWithFallback(q, effectiveOrigin.lat, effectiveOrigin.lng, controller.signal)
+        .then((results) => {
+          if (controller.signal.aborted) return;
+          setSuggestions(results);
+          setSearchLoading(false);
+          setDropdownOpen(true);
+        })
+        .catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') return;
+          setSuggestions([]);
+          setSearchLoading(false);
+        });
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, effectiveOrigin.lat, effectiveOrigin.lng, isOnline]);
+
+  // Close search dropdown when clicking outside
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  const handleSelectSuggestion = useCallback(
-    async (suggestion: google.maps.places.AutocompleteSuggestion) => {
-      if (!placesLib || !suggestion.placePrediction) return;
-      const pred = suggestion.placePrediction;
-      const place = pred.toPlace();
-      setResolving(true);
-      try {
-        await place.fetchFields({
-          fields: ['displayName', 'formattedAddress', 'location', 'viewport'],
-        });
-        if (place.location) {
-          const lat = place.location.lat();
-          const lng = place.location.lng();
-          const display =
-            place.displayName ||
-            place.formattedAddress ||
-            pred.text?.text ||
-            `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-          onSelectPlace({
-            label: display,
-            lat,
-            lng,
-            placeId: pred.placeId,
-          });
-          setIsOpen(false);
-          resetSession();
-        }
-      } catch (err: unknown) {
-        if (isQuotaExhaustedError(err)) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        }
-      } finally {
-        setResolving(false);
-      }
-    },
-    [placesLib, onSelectPlace, resetSession]
-  );
+  const handleSelectSuggestion = (item: PlaceSuggestion) => {
+    skipNextSearchRef.current = true;
+    setSearchQuery(item.name);
+    setSuggestions([]);
+    setDropdownOpen(false);
+    setDestination({
+      lat: item.lat,
+      lng: item.lng,
+      label: item.name,
+      subtitle: item.subtitle,
+    });
+    setPanelCollapsed(false);
 
-  return (
-    <div ref={containerRef} className="relative">
-      <div
-        className={`flex items-center gap-2 rounded-xl px-2.5 min-h-[36px] transition-colors ${
-          activeTarget
-            ? 'bg-white/85 dark:bg-white/[0.12] ring-1 ring-teal-500/60'
-            : 'bg-black/[0.05] dark:bg-white/[0.07]'
-        }`}
-      >
-        <span className={`w-2 h-2 rounded-full shrink-0 ${pinColorClass}`} />
-        <input
-          type="text"
-          value={value}
-          onFocus={() => {
-            onFocusTarget();
-            setIsOpen(true);
-          }}
-          onChange={(e) => {
-            onValueChange(e.target.value);
-            setIsOpen(true);
-          }}
-          placeholder={placeholder}
-          aria-label={label}
-          className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
-        />
-        {(isLoading || resolving) && (
-          <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400 shrink-0" />
-        )}
-        {value && !isLoading && !resolving && (
-          <button
-            type="button"
-            onClick={() => {
-              onClear();
-              resetSession();
-            }}
-            aria-label={`Clear ${label}`}
-            className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
-        {trailingAction}
-      </div>
+    const map = mapRef.current;
+    if (map) {
+      map.flyTo({
+        center: [item.lng, item.lat],
+        zoom: Math.max(map.getZoom(), 14),
+        pitch: is3DRef.current ? 60 : 0,
+        bearing: is3DRef.current ? -15 : 0,
+        duration: 1050,
+      });
+    }
+  };
 
-      {isOpen && (suggestions.length > 0 || error) && (
-        <div className="absolute left-0 right-0 top-[calc(100%+4px)] z-40 rounded-2xl liquid-glass-strong overflow-hidden max-h-48 overflow-y-auto shadow-xl">
-          {error ? (
-            <div className="px-3 py-2 text-[11px] flex items-center justify-between gap-2 text-neutral-700 dark:text-neutral-200">
-              <span>Couldn&apos;t load place suggestions.</span>
-              <button
-                type="button"
-                onClick={retry}
-                className="font-semibold underline text-teal-600 dark:text-teal-400 shrink-0"
-              >
-                Retry
-              </button>
-            </div>
-          ) : (
-            suggestions.map((suggestion) => {
-              const pred = suggestion.placePrediction;
-              if (!pred) return null;
-              const mainText = pred.mainText?.text || pred.text?.text || '';
-              const secondaryText = pred.secondaryText?.text || '';
-              return (
-                <button
-                  key={pred.placeId || pred.text?.text}
-                  type="button"
-                  onClick={() => void handleSelectSuggestion(suggestion)}
-                  className="w-full px-3 py-2 text-left flex items-start gap-2 hover:bg-black/[0.06] dark:hover:bg-white/[0.10] border-b border-black/[0.04] dark:border-white/[0.06] last:border-none"
-                >
-                  <MapPin className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 mt-0.5 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-neutral-950 dark:text-white truncate">
-                      {mainText}
-                    </div>
-                    {secondaryText && (
-                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
-                        {secondaryText}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
-
-/* -------------------------------------------------------------------------- */
-/* Map Controls Overlay (Zoom + 3D Rotate)                                     */
-/* -------------------------------------------------------------------------- */
-
-const MapQuickButtons: React.FC<{
-  is3D: boolean;
-  onToggle3D: () => void;
-  onRotate: () => void;
-  onLocateUser: () => void;
-  locating: boolean;
-}> = ({ is3D, onToggle3D, onRotate, onLocateUser, locating }) => {
-  const map = useMap();
-
-  return (
-    <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5">
-      <button
-        type="button"
-        onClick={onLocateUser}
-        disabled={locating}
-        title="Use my real location"
-        aria-label="Use my real location"
-        className="spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center text-neutral-900 dark:text-white hover:opacity-90 disabled:opacity-60"
-      >
-        {locating ? (
-          <Loader2 className="w-4 h-4 animate-spin" />
-        ) : (
-          <Crosshair className="w-4 h-4" />
-        )}
-      </button>
-
-      <button
-        type="button"
-        onClick={onToggle3D}
-        title="Toggle 3D view"
-        aria-label="Toggle 3D view"
-        className={`spring-tap w-9 h-9 rounded-xl flex items-center justify-center text-[11px] font-bold ${
-          is3D
-            ? 'bg-neutral-900 text-white dark:bg-white dark:text-black shadow-md'
-            : 'liquid-glass-strong text-neutral-900 dark:text-white'
-        }`}
-      >
-        3D
-      </button>
-
-      {is3D && (
-        <button
-          type="button"
-          onClick={onRotate}
-          title="Rotate 3D camera"
-          aria-label="Rotate 3D camera"
-          className="spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center text-neutral-900 dark:text-white hover:opacity-90"
-        >
-          <RotateCw className="w-3.5 h-3.5" />
-        </button>
-      )}
-
-      <div className="flex flex-col rounded-xl liquid-glass-strong overflow-hidden">
-        <button
-          type="button"
-          onClick={() => map && map.setZoom((map.getZoom() ?? 12) + 1)}
-          aria-label="Zoom in"
-          className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.08]"
-        >
-          <Plus className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => map && map.setZoom((map.getZoom() ?? 12) - 1)}
-          aria-label="Zoom out"
-          className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-      </div>
-    </div>
-  );
-};
-
-/* -------------------------------------------------------------------------- */
-/* Inner Interactive Live Map                                                  */
-/* -------------------------------------------------------------------------- */
-
-const RabbitLiveMapInner: React.FC<{
-  isDark: boolean;
-  languageCode: string;
-  onSendTripToAI: (prompt: string) => void;
-}> = ({ isDark, languageCode, onSendTripToAI }) => {
-  const [mapMode, setMapMode] = useState<MapModeId>('roadmap');
-  const [is3D, setIs3D] = useState(false);
-  const [heading, setHeading] = useState(35);
-
-  const [origin, setOrigin] = useState<TripLocation | null>(null);
-  const [destination, setDestination] = useState<TripLocation | null>(null);
-  const [originInput, setOriginInput] = useState('');
-  const [destinationInput, setDestinationInput] = useState('');
-  const [pickingTarget, setPickingTarget] = useState<'origin' | 'destination'>('origin');
-
-  const [selectedTier, setSelectedTier] = useState<RabbitTierId>('standard');
-  const [routeLoading, setRouteLoading] = useState(false);
-  const [routeSummary, setRouteSummary] = useState<RouteSummaryData | null>(null);
-  const [routeError, setRouteError] = useState<string | null>(null);
-
-  const [locating, setLocating] = useState(false);
-  const [geoError, setGeoError] = useState<string | null>(null);
-  const [userPosition, setUserPosition] = useState<{ lat: number; lng: number } | null>(
-    null
-  );
-  const [focusTarget, setFocusTarget] = useState<{
-    lat: number;
-    lng: number;
-    zoom?: number;
-    seq: number;
-  } | null>(null);
-  const [panelCollapsed, setPanelCollapsed] = useState(false);
-
-  const biasCenter = useMemo(
-    () => userPosition ?? (origin ? { lat: origin.lat, lng: origin.lng } : DEFAULT_CENTER),
-    [userPosition, origin]
-  );
-
-  const focusOn = useCallback((lat: number, lng: number, zoom?: number) => {
-    setFocusTarget({ lat, lng, zoom, seq: Date.now() });
-  }, []);
-
-  const handleUseRealLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      setGeoError('Location services are not supported in this browser.');
+  const handleRecenterGps = () => {
+    if (!userGps) {
+      startGpsWatch();
       return;
     }
-    setLocating(true);
-    setGeoError(null);
+    mapRef.current?.flyTo({
+      center: [userGps.lng, userGps.lat],
+      zoom: 15,
+      pitch: is3D ? 60 : 0,
+      bearing: is3D ? -15 : 0,
+      duration: 900,
+    });
+  };
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setUserPosition({ lat, lng });
-        focusOn(lat, lng, 15);
-        const label = await reverseGeocodeViaProxy(lat, lng, languageCode);
-        const loc: TripLocation = { label, lat, lng };
-        setOrigin(loc);
-        setOriginInput(label);
-        setPickingTarget('destination');
-        setLocating(false);
-      },
-      (err) => {
-        setLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGeoError('Location permission denied. Search or tap the map instead.');
-        } else {
-          setGeoError('Could not detect your GPS location right now.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-    );
-  }, [focusOn, languageCode]);
+  const handleRotateCamera = () => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({
+      bearing: (map.getBearing() + 45) % 360,
+      duration: 500,
+    });
+  };
 
-  const handleMapClick = useCallback(
-    async (e: MapMouseEvent) => {
-      const latLng = e.detail.latLng;
-      if (!latLng) return;
-      const { lat, lng } = latLng;
-
-      const tempLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-      const target = pickingTarget;
-      const placeTemp: TripLocation = { label: tempLabel, lat, lng };
-
-      if (target === 'origin') {
-        setOrigin(placeTemp);
-        setOriginInput(tempLabel);
-        setPickingTarget('destination');
-      } else {
-        setDestination(placeTemp);
-        setDestinationInput(tempLabel);
-      }
-
-      const resolved = await reverseGeocodeViaProxy(lat, lng, languageCode);
-      const updated: TripLocation = { label: resolved, lat, lng };
-      if (target === 'origin') {
-        setOrigin((prev) =>
-          prev && prev.lat === lat && prev.lng === lng ? updated : prev
-        );
-        setOriginInput((prev) => (prev === tempLabel ? resolved : prev));
-      } else {
-        setDestination((prev) =>
-          prev && prev.lat === lat && prev.lng === lng ? updated : prev
-        );
-        setDestinationInput((prev) => (prev === tempLabel ? resolved : prev));
-      }
-    },
-    [pickingTarget, languageCode]
-  );
-
-  const handleSwapEndpoints = () => {
-    setOrigin(destination);
-    setDestination(origin);
-    setOriginInput(destinationInput);
-    setDestinationInput(originInput);
+  const handleClearDestination = () => {
+    setDestination(null);
+    setSearchQuery('');
+    setSuggestions([]);
+    setDropdownOpen(false);
+    setRouteData(null);
+    setRouteError(null);
   };
 
   const activeTier =
     RABBIT_MOBILITY_TIERS.find((t) => t.id === selectedTier) ??
     RABBIT_MOBILITY_TIERS[0];
 
-  const estimatedCostEgp = routeSummary
-    ? calculateCostEgp(routeSummary.durationMillis, activeTier.ratePerMin)
+  const estimatedCostEgp = routeData
+    ? calculateCostEgp(routeData.durationSeconds, activeTier.ratePerMin)
     : null;
 
-  const trafficDelayMins =
-    routeSummary?.staticDurationMillis != null
-      ? Math.round((routeSummary.durationMillis - routeSummary.staticDurationMillis) / 60000)
-      : 0;
-
   const handleAskRabbitAI = () => {
-    if (!origin || !destination || !routeSummary || estimatedCostEgp === null) return;
+    if (!destination || !routeData || estimatedCostEgp === null) return;
+    const originText = userGps
+      ? `My live GPS (${userGps.lat.toFixed(5)}, ${userGps.lng.toFixed(5)})`
+      : `Cairo center fallback (${DEFAULT_FALLBACK_CENTER[1]}, ${DEFAULT_FALLBACK_CENTER[0]})`;
+
     const prompt = [
       'Rabbit Mobility Trip Estimate:',
-      `- Pickup: ${origin.label}`,
-      `- Destination: ${destination.label}`,
-      `- Distance: ${formatDistance(routeSummary.distanceMeters)}`,
-      `- Live traffic ETA: ${formatDurationMinutes(routeSummary.durationMillis)}${
-        trafficDelayMins > 1 ? ` (+${trafficDelayMins} min traffic delay)` : ''
+      `- Pickup: ${originText}`,
+      `- Destination: ${destination.label}${destination.subtitle ? ` (${destination.subtitle})` : ''}`,
+      `- Distance: ${formatDistanceKm(routeData.distanceMeters)}`,
+      `- Estimated travel time: ${formatDurationMinutes(routeData.durationSeconds)}${
+        routeData.isFallbackStraightLine ? ' (approximate road estimate)' : ' (OSRM route)'
       }`,
       `- Selected tier: ${activeTier.name} (${activeTier.ratePerMin} EGP/min)`,
       `- Estimated cost: ${estimatedCostEgp.toFixed(2)} EGP`,
       '',
-      'Please summarize this trip, compare Standard (3 EGP/min), Pro (3.35 EGP/min), and Ultra (3.95 EGP/min), and give quick arrival tips.',
+      'Please summarize this trip, compare Standard (3 EGP/min), Pro (3.35 EGP/min), and Ultra (3.95 EGP/min), and suggest quick travel tips.',
     ].join('\n');
     onSendTripToAI(prompt);
   };
 
+  if (!isOnline) {
+    return <OfflineTripCalculator onBackToChat={onBackToChat} />;
+  }
+
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <GoogleMap
-        mapId={DEMO_MAP_ID}
-        defaultCenter={DEFAULT_CENTER}
-        defaultZoom={12}
-        mapTypeId={mapMode}
-        tilt={is3D ? 45 : 0}
-        heading={is3D ? heading : 0}
-        colorScheme={isDark ? 'DARK' : 'LIGHT'}
-        gestureHandling="greedy"
-        disableDefaultUI
-        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-        onClick={(e) => void handleMapClick(e)}
-        className="w-full h-full"
-      >
-        <MapCameraController
-          mapMode={mapMode}
-          is3D={is3D}
-          heading={heading}
-          focusTarget={focusTarget}
-        />
+      {/* Full-Bleed MapLibre GL JS Canvas */}
+      <div ref={containerRef} className="w-full h-full" />
 
-        <TrafficRouteLayer
-          origin={origin}
-          destination={destination}
-          onRouteLoading={setRouteLoading}
-          onRouteResult={(summary, error) => {
-            setRouteSummary(summary);
-            setRouteError(error);
-          }}
-        />
+      {/* Top Floating Search Bar + Mode Switcher Pill + Standalone 3D Toggle */}
+      <div className="pointer-events-none absolute top-14 left-3 right-3 z-20 flex flex-col gap-2 items-stretch sm:items-start">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full">
+          {/* Real Location Search with Live Autocomplete Dropdown */}
+          <div ref={searchBoxRef} className="pointer-events-auto relative w-full sm:w-[320px] md:w-[356px]">
+            <div className="flex items-center gap-2 rounded-2xl liquid-glass-strong px-3 min-h-[40px] shadow-lg">
+              <Search className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <input
+                type="text"
+                value={searchQuery}
+                onFocus={() => {
+                  if (suggestions.length > 0) setDropdownOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setDropdownOpen(true);
+                }}
+                placeholder="Search places, streets, neighborhoods..."
+                aria-label="Search real location"
+                className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
+              />
+              {searchLoading && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400 shrink-0" />
+              )}
+              {(searchQuery || destination) && !searchLoading && (
+                <button
+                  type="button"
+                  onClick={handleClearDestination}
+                  aria-label="Clear search"
+                  className="text-neutral-400 hover:text-neutral-800 dark:hover:text-white shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
-        {userPosition && (
-          <AdvancedMarker position={userPosition} title="Your current location">
-            <div className="w-3.5 h-3.5 rounded-full bg-sky-500 ring-4 ring-sky-400/35 border-2 border-white shadow-md" />
-          </AdvancedMarker>
+            {dropdownOpen && suggestions.length > 0 && (
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl liquid-glass-strong overflow-hidden max-h-64 overflow-y-auto shadow-2xl">
+                {suggestions.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectSuggestion(item)}
+                    className="w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.10] border-b border-black/[0.05] dark:border-white/[0.06] last:border-none"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-purple-500 mt-0.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                          {item.name}
+                        </span>
+                        {item.typeLabel && (
+                          <span className="text-[9px] uppercase tracking-wide text-neutral-500 dark:text-neutral-400 shrink-0">
+                            {item.typeLabel}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                        {item.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 4-Mode Switcher Pill + Independent Standalone 3D Toggle */}
+          <div className="pointer-events-auto flex items-center gap-1.5 self-start max-w-full">
+            <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl liquid-glass-strong shadow-lg max-w-full overflow-x-auto">
+              {MAP_MODES.map((mode) => {
+                const active = mapMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => setMapMode(mode.id)}
+                    className={`spring-tap min-h-[28px] px-2.5 rounded-xl text-[11px] font-medium whitespace-nowrap ${
+                      active
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    {mode.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIs3D((prev) => !prev)}
+              aria-pressed={is3D}
+              title="Toggle 3D terrain & tilted camera (works in every mode)"
+              className={`spring-tap min-h-[36px] px-3 rounded-2xl text-[11px] font-bold flex items-center gap-1.5 shadow-lg whitespace-nowrap ${
+                is3D
+                  ? 'bg-teal-500 text-white'
+                  : 'liquid-glass-strong text-neutral-900 dark:text-white hover:opacity-90'
+              }`}
+            >
+              <Box className="w-3.5 h-3.5" />
+              <span>3D</span>
+            </button>
+          </div>
+        </div>
+
+        {/* GPS Permission Denied / Unavailable Notice Banner */}
+        {(gpsStatus === 'denied' || gpsStatus === 'error') && !gpsBannerDismissed && (
+          <div className="pointer-events-auto self-start max-w-md px-3 py-1.5 rounded-xl liquid-glass-strong text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2 shadow-md">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span>
+              {gpsStatus === 'denied'
+                ? 'Enable GPS for exact distance & ETA from your live location. Using Cairo fallback.'
+                : 'GPS unavailable right now. Using Cairo fallback.'}
+            </span>
+            <button
+              type="button"
+              onClick={startGpsWatch}
+              className="font-semibold underline whitespace-nowrap shrink-0"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={() => setGpsBannerDismissed(true)}
+              aria-label="Dismiss GPS notice"
+              className="opacity-70 hover:opacity-100 shrink-0"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
         )}
+      </div>
 
-        {origin && (
-          <AdvancedMarker
-            position={{ lat: origin.lat, lng: origin.lng }}
-            title={`Pickup: ${origin.label}`}
-          >
-            <Pin background="#14b8a6" borderColor="#0f766e" glyphColor="#ffffff" />
-          </AdvancedMarker>
-        )}
+      {/* Right Side Floating Controls: My Location, 3D Rotate, Zoom */}
+      <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5">
+        <button
+          type="button"
+          onClick={handleRecenterGps}
+          title="My Location"
+          aria-label="My Location"
+          className={`spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center shadow-lg ${
+            gpsStatus === 'active'
+              ? 'text-sky-500'
+              : 'text-neutral-900 dark:text-white'
+          }`}
+        >
+          {gpsStatus === 'locating' ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <LocateFixed className="w-4 h-4" />
+          )}
+        </button>
 
-        {destination && (
-          <AdvancedMarker
-            position={{ lat: destination.lat, lng: destination.lng }}
-            title={`Destination: ${destination.label}`}
-          >
-            <Pin background="#a855f7" borderColor="#7e22ce" glyphColor="#ffffff" />
-          </AdvancedMarker>
-        )}
-      </GoogleMap>
-
-      {/* Top Map Mode Switcher + 3D Toggle */}
-      <div className="pointer-events-none absolute top-14 left-3 right-3 z-20 flex items-center justify-center sm:justify-start">
-        <div className="pointer-events-auto inline-flex items-center gap-0.5 p-1 rounded-2xl liquid-glass-strong max-w-full overflow-x-auto">
-          {MAP_MODES.map((mode) => {
-            const active = mapMode === mode.id;
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => setMapMode(mode.id)}
-                className={`spring-tap min-h-[28px] px-2.5 rounded-xl text-[11px] font-medium whitespace-nowrap ${
-                  active
-                    ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
-                    : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10'
-                }`}
-              >
-                {mode.label}
-              </button>
-            );
-          })}
-          <span className="w-px h-4 bg-black/10 dark:bg-white/15 mx-0.5 shrink-0" />
+        {is3D && (
           <button
             type="button"
-            onClick={() => setIs3D((prev) => !prev)}
-            className={`spring-tap min-h-[28px] px-2.5 rounded-xl text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap ${
-              is3D
-                ? 'bg-teal-500 text-white'
-                : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10'
-            }`}
+            onClick={handleRotateCamera}
+            title="Rotate 3D view"
+            aria-label="Rotate 3D view"
+            className="spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center text-neutral-900 dark:text-white shadow-lg hover:opacity-90"
           >
-            <Box className="w-3 h-3" />
-            <span>3D</span>
+            <RotateCw className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        <div className="flex flex-col rounded-xl liquid-glass-strong overflow-hidden shadow-lg">
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
+            aria-label="Zoom in"
+            className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.08]"
+          >
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => mapRef.current?.zoomOut({ duration: 250 })}
+            aria-label="Zoom out"
+            className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white"
+          >
+            <Minus className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
 
-      {/* Right Map Quick Controls */}
-      <MapQuickButtons
-        is3D={is3D}
-        onToggle3D={() => setIs3D((prev) => !prev)}
-        onRotate={() => setHeading((h) => (h + 45) % 360)}
-        onLocateUser={handleUseRealLocation}
-        locating={locating}
-      />
-
-      {/* Compact Liquid Glass Trip Planner & Cost Card */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[360px] z-20 pb-safe">
+      {/* Bottom Floating Compact Trip & Cost Summary Card */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[356px] z-20 pb-safe">
         <div className="pointer-events-auto rounded-2xl liquid-glass-strong p-3 space-y-2.5 shadow-2xl">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -960,12 +1400,25 @@ const RabbitLiveMapInner: React.FC<{
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                  Rabbit Mobility Live Map
+                  {destination ? destination.label : 'Rabbit Mobility Live Map'}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate">
-                  {pickingTarget === 'origin'
-                    ? 'Search or tap map for Pickup'
-                    : 'Search or tap map for Destination'}
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate flex items-center gap-1.5">
+                  <span
+                    className={`inline-block w-1.5 h-1.5 rounded-full ${
+                      gpsStatus === 'active'
+                        ? 'bg-sky-500'
+                        : gpsStatus === 'locating'
+                          ? 'bg-amber-400 animate-pulse'
+                          : 'bg-neutral-400'
+                    }`}
+                  />
+                  <span>
+                    {gpsStatus === 'active' && userGps
+                      ? `Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`
+                      : gpsStatus === 'locating'
+                        ? 'Acquiring live GPS...'
+                        : 'Fallback origin: Cairo'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -973,7 +1426,7 @@ const RabbitLiveMapInner: React.FC<{
             <button
               type="button"
               onClick={() => setPanelCollapsed((c) => !c)}
-              aria-label={panelCollapsed ? 'Expand trip card' : 'Minimize trip card'}
+              aria-label={panelCollapsed ? 'Expand trip card' : 'Collapse trip card'}
               className="spring-tap min-h-[28px] min-w-[28px] rounded-lg flex items-center justify-center hover:bg-black/5 dark:hover:bg-white/10"
             >
               {panelCollapsed ? (
@@ -986,101 +1439,12 @@ const RabbitLiveMapInner: React.FC<{
 
           {!panelCollapsed && (
             <>
-              <div className="space-y-1.5">
-                <PlaceAutocompleteInput
-                  label="Pickup location"
-                  placeholder="Search pickup location..."
-                  value={originInput}
-                  activeTarget={pickingTarget === 'origin'}
-                  onFocusTarget={() => setPickingTarget('origin')}
-                  onValueChange={(val) => {
-                    setOriginInput(val);
-                    if (!val) setOrigin(null);
-                  }}
-                  onSelectPlace={(loc) => {
-                    setOrigin(loc);
-                    setOriginInput(loc.label);
-                    focusOn(loc.lat, loc.lng, 15);
-                    setPickingTarget('destination');
-                  }}
-                  onClear={() => {
-                    setOrigin(null);
-                    setOriginInput('');
-                    setPickingTarget('origin');
-                  }}
-                  pinColorClass="bg-teal-500"
-                  languageCode={languageCode}
-                  biasCenter={biasCenter}
-                  trailingAction={
-                    <button
-                      type="button"
-                      onClick={handleUseRealLocation}
-                      disabled={locating}
-                      title="Use current GPS location"
-                      aria-label="Use current GPS location"
-                      className="spring-tap p-1 rounded-lg text-teal-600 dark:text-teal-400 hover:bg-teal-500/10 shrink-0"
-                    >
-                      {locating ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Crosshair className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  }
-                />
-
-                <PlaceAutocompleteInput
-                  label="Destination"
-                  placeholder="Search destination..."
-                  value={destinationInput}
-                  activeTarget={pickingTarget === 'destination'}
-                  onFocusTarget={() => setPickingTarget('destination')}
-                  onValueChange={(val) => {
-                    setDestinationInput(val);
-                    if (!val) setDestination(null);
-                  }}
-                  onSelectPlace={(loc) => {
-                    setDestination(loc);
-                    setDestinationInput(loc.label);
-                    focusOn(loc.lat, loc.lng, 14);
-                  }}
-                  onClear={() => {
-                    setDestination(null);
-                    setDestinationInput('');
-                    setPickingTarget('destination');
-                  }}
-                  pinColorClass="bg-purple-500"
-                  languageCode={languageCode}
-                  biasCenter={biasCenter}
-                  trailingAction={
-                    origin || destination ? (
-                      <button
-                        type="button"
-                        onClick={handleSwapEndpoints}
-                        title="Swap pickup and destination"
-                        aria-label="Swap pickup and destination"
-                        className="spring-tap p-1 rounded-lg text-neutral-500 hover:text-neutral-900 dark:hover:text-white shrink-0"
-                      >
-                        <ArrowUpDown className="w-3.5 h-3.5" />
-                      </button>
-                    ) : null
-                  }
-                />
-              </div>
-
-              {geoError && (
-                <div className="text-[11px] px-2.5 py-1.5 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
-                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{geoError}</span>
-                </div>
-              )}
-
               {/* Rabbit Mobility Tiers */}
               <div className="grid grid-cols-3 gap-1.5">
                 {RABBIT_MOBILITY_TIERS.map((tier) => {
                   const active = selectedTier === tier.id;
-                  const tierCost = routeSummary
-                    ? calculateCostEgp(routeSummary.durationMillis, tier.ratePerMin)
+                  const tierCost = routeData
+                    ? calculateCostEgp(routeData.durationSeconds, tier.ratePerMin)
                     : null;
                   return (
                     <button
@@ -1115,11 +1479,10 @@ const RabbitLiveMapInner: React.FC<{
                 })}
               </div>
 
-              {/* Live Route Summary */}
               {routeLoading && (
                 <div className="px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
-                  <span>Calculating live traffic route...</span>
+                  <span>Calculating route from your GPS location...</span>
                 </div>
               )}
 
@@ -1130,23 +1493,21 @@ const RabbitLiveMapInner: React.FC<{
                 </div>
               )}
 
-              {routeSummary && estimatedCostEgp !== null && !routeLoading && (
+              {routeData && estimatedCostEgp !== null && !routeLoading && (
                 <div className="p-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 text-[11px] text-neutral-700 dark:text-neutral-300">
-                      <span className="inline-flex items-center gap-1 font-medium">
-                        <Clock className="w-3 h-3 text-teal-500" />
-                        {formatDurationMinutes(routeSummary.durationMillis)}
+                    <div className="flex items-center gap-3 text-[11px] text-neutral-800 dark:text-neutral-200">
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <RouteIcon className="w-3.5 h-3.5 text-purple-500" />
+                        {formatDistanceKm(routeData.distanceMeters)}
                       </span>
-                      <span className="inline-flex items-center gap-1 font-medium">
-                        <RouteIcon className="w-3 h-3 text-purple-500" />
-                        {formatDistance(routeSummary.distanceMeters)}
+                      <span className="inline-flex items-center gap-1 font-semibold">
+                        <Clock className="w-3.5 h-3.5 text-teal-500" />
+                        {formatDurationMinutes(routeData.durationSeconds)}
                       </span>
                     </div>
-                    <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400">
-                      {trafficDelayMins > 1
-                        ? `+${trafficDelayMins}m traffic`
-                        : 'Live traffic'}
+                    <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                      {routeData.isFallbackStraightLine ? 'Est. route' : 'OSRM route'}
                     </span>
                   </div>
 
@@ -1175,12 +1536,9 @@ const RabbitLiveMapInner: React.FC<{
                 </div>
               )}
 
-              {!origin && !destination && !routeLoading && !routeError && (
-                <div className="flex items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400 px-0.5">
-                  <Search className="w-3 h-3 shrink-0" />
-                  <span>
-                    Pick real locations above or tap the map to calculate ride time &amp; cost.
-                  </span>
+              {!destination && !routeLoading && (
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 px-0.5 leading-relaxed">
+                  Search any real place above or tap the map to drop a destination pin and get live OSRM distance, ETA, and Rabbit fare.
                 </div>
               )}
             </>
@@ -1188,59 +1546,5 @@ const RabbitLiveMapInner: React.FC<{
         </div>
       </div>
     </div>
-  );
-};
-
-/* -------------------------------------------------------------------------- */
-/* Public Export                                                               */
-/* -------------------------------------------------------------------------- */
-
-export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
-  isOnline,
-  isDark,
-  languageCode,
-  onSendTripToAI,
-  onBackToChat,
-}) => {
-  const mapsApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
-
-  if (!isOnline) {
-    return <OfflineTripCalculator onBackToChat={onBackToChat} />;
-  }
-
-  if (!mapsApiKey || !mapsApiKey.trim()) {
-    return (
-      <div className="w-full h-full flex items-center justify-center p-4 pt-16">
-        <div className="max-w-sm rounded-3xl liquid-glass-strong p-5 text-center space-y-3">
-          <div className="w-10 h-10 mx-auto rounded-2xl bg-black/[0.06] dark:bg-white/[0.09] flex items-center justify-center">
-            <MapPin className="w-5 h-5" />
-          </div>
-          <h2 className="font-display text-base font-semibold">
-            Google Maps Key Needed
-          </h2>
-          <p className="text-xs text-neutral-600 dark:text-neutral-400 leading-relaxed">
-            Configure <span className="font-mono-code">VITE_GOOGLE_MAPS_API_KEY</span> in
-            your environment to activate live Google Maps, traffic ETAs, and place search.
-          </p>
-          <button
-            type="button"
-            onClick={onBackToChat}
-            className="spring-tap min-h-[36px] px-4 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium"
-          >
-            Back to Chat
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <APIProvider apiKey={mapsApiKey} language={languageCode} region="EG">
-      <RabbitLiveMapInner
-        isDark={isDark}
-        languageCode={languageCode}
-        onSendTripToAI={onSendTripToAI}
-        />
-    </APIProvider>
   );
 };

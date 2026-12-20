@@ -574,13 +574,6 @@ export default function App() {
     });
   }, []);
 
-  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
-  useEffect(() => {
-    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
-    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
-    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
-  }, []);
-
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusSection, setSettingsFocusSection] = useState<
     'model' | 'language' | null
@@ -2338,24 +2331,6 @@ export default function App() {
 
   return (
     <div className="w-full h-[100dvh] flex flex-col overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
-      {/* Google Maps Platform Demo Key Quota Banner */}
-      {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {/* Automatic Offline Mode Banner */}
         {!isOnline && (
