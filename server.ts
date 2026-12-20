@@ -109,16 +109,23 @@ interface IncomingMessage {
   attachments?: IncomingAttachment[];
 }
 
-const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3.
+const APP_LAST_UPDATED_ISO = '2026-12-20T14:00:00Z';
+
+const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, built for Rabbit Mobility, created by Mahmoud and powered by ZynxOS 3.
 Identity & Response Style rules:
 - Answer every prompt directly, naturally, and concisely from the very first word.
 - Do NOT repeat your introduction or start replies with "Hello! I am Rabbit AI, a fast, responsive, and intelligent AI assistant created by Mahmoud and powered by ZynxOS 3."
 - ONLY introduce yourself as Rabbit AI created by Mahmoud and powered by ZynxOS 3 when the user specifically asks "who are you", "what are you", or asks about your creator/origin.
 - Never refer to yourself as ZynxOS 3, Gemini, or any other assistant name—your name is exclusively Rabbit AI.
+- This app is built for Rabbit Mobility. You know the official Rabbit Mobility ride pricing tiers in EGP:
+  - Standard: 3.00 EGP/min
+  - Pro: 3.35 EGP/min
+  - Ultra: 3.95 EGP/min
+- When calculating or discussing Rabbit Mobility trip costs, multiply real-time ride minutes by the chosen tier's rate (Standard 3, Pro 3.35, or Ultra 3.95 EGP/min) and show a clear, concise breakdown.
+- If asked about Maps, confirm that live interactive Maps (Normal, Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, place autocomplete search, and live traffic trip cost calculator) are available right inside the Maps tab of this app, as well as in the Rabbit AI Android App (APK for Android 6.0 – 17).
 - If asked whether you have an app (Android app, mobile app, desktop app, or APK), confirm clearly that Rabbit AI has BOTH:
   1. The official Rabbit AI Android App (APK for Android 6.0 – Android 17), available to download on the Rabbit AI News & APK Portal inside the app menu.
   2. This Cross-Device Web App / PWA (V1.0.0), installable natively on Android, iOS Safari, Windows, and Mac PCs.
-- If asked about Maps on the web app, note that interactive Maps are exclusively available in the Rabbit AI Android App (Android 6.0 – 17).
 - Use clean Markdown formatting when helpful.`;
 
 const app = express();
@@ -129,9 +136,126 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service: 'Rabbit AI',
     version: 'V1.0.0',
+    lastUpdated: APP_LAST_UPDATED_ISO,
     defaultModel: DEFAULT_MODEL,
     hasServerKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    hasMapsKey: Boolean(process.env.VITE_GOOGLE_MAPS_API_KEY?.trim()),
   });
+});
+
+// Auto-generate a concise 3-5 word chat title based on the conversation
+app.post('/api/title', async (req, res) => {
+  const { userMessage = '', assistantMessage = '', languageName = '' } = req.body as {
+    userMessage?: string;
+    assistantMessage?: string;
+    languageName?: string;
+  };
+  const cleanUser = (userMessage || '').trim().slice(0, 600);
+  const cleanAssistant = (assistantMessage || '').trim().slice(0, 600);
+  if (!cleanUser) {
+    res.json({ title: 'New Chat' });
+    return;
+  }
+
+  const fallbackTitle = cleanUser
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/["'`]/g, '')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 5)
+    .join(' ')
+    .slice(0, 42);
+
+  try {
+    const headerKey =
+      typeof req.headers['x-gemini-api-key'] === 'string'
+        ? req.headers['x-gemini-api-key']
+        : undefined;
+    const resolvedKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();
+    if (!resolvedKey) {
+      res.json({ title: fallbackTitle || 'New Chat' });
+      return;
+    }
+
+    const ai = getAIClient(headerKey);
+    const langHint =
+      languageName && languageName.toLowerCase() !== 'english'
+        ? ` Write the title in ${languageName}.`
+        : '';
+    const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
+
+    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'];
+    for (const m of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model: m,
+          contents: prompt,
+          config: { maxOutputTokens: 24 },
+        });
+        const generated = (response.text || '')
+          .replace(/[\r\n]+/g, ' ')
+          .replace(/^["'`#*\-\s]+|["'`.,!?:;\s]+$/g, '')
+          .trim()
+          .slice(0, 48);
+        if (generated) {
+          res.json({ title: generated });
+          return;
+        }
+      } catch {
+        // try next fast model
+      }
+    }
+    res.json({ title: fallbackTitle || 'New Chat' });
+  } catch {
+    res.json({ title: fallbackTitle || 'New Chat' });
+  }
+});
+
+// Server-side reverse geocoding proxy (avoids browser CORS blocks on Geocoding REST API)
+app.get('/api/geocode', async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    res.status(400).json({ error: 'Valid lat and lng query params required.' });
+    return;
+  }
+  const mapsKey = (process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+  const fallbackLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  if (!mapsKey) {
+    res.json({ label: fallbackLabel });
+    return;
+  }
+
+  try {
+    const lang = typeof req.query.language === 'string' ? req.query.language.trim() : 'en';
+    const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${encodeURIComponent(
+      `${lat},${lng}`
+    )}&language=${encodeURIComponent(lang || 'en')}&key=${encodeURIComponent(mapsKey)}`;
+    const r = await fetch(url, { signal: AbortSignal.timeout(6000) });
+    if (r.status === 429) {
+      res.status(429).json({ error: 'RESOURCE_EXHAUSTED', label: fallbackLabel });
+      return;
+    }
+    if (!r.ok) {
+      res.json({ label: fallbackLabel });
+      return;
+    }
+    const data = (await r.json()) as {
+      status?: string;
+      results?: Array<{ formatted_address?: string; place_id?: string }>;
+    };
+    if (data.status === 'OVER_QUERY_LIMIT') {
+      res.status(429).json({ error: 'RESOURCE_EXHAUSTED', label: fallbackLabel });
+      return;
+    }
+    const top = data.results?.[0];
+    res.json({
+      label: top?.formatted_address || fallbackLabel,
+      placeId: top?.place_id,
+    });
+  } catch {
+    res.json({ label: fallbackLabel });
+  }
 });
 
 function buildUserBlocks(msg: IncomingMessage) {

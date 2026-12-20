@@ -1,6 +1,6 @@
 {
   "name": "Rabbit AI",
   "description": "Rabbit AI — Adaptive Liquid Glass AI assistant with multi-model Gemini switching, voice wake-word, Google cloud sync, and full PWA support.",
-  "requestFramePermissions": ["microphone"],
+  "requestFramePermissions": ["microphone", "geolocation"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

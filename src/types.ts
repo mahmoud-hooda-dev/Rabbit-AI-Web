@@ -51,3 +51,25 @@ export interface AuthUserProfile {
   email: string;
   photoURL: string;
 }
+
+export type RabbitTierId = 'standard' | 'pro' | 'ultra';
+
+export type MapModeId = 'roadmap' | 'satellite' | 'terrain' | 'hybrid';
+
+export interface TripLocation {
+  label: string;
+  lat: number;
+  lng: number;
+  placeId?: string;
+}
+
+export interface TripEstimate {
+  origin: TripLocation;
+  destination: TripLocation;
+  distanceMeters: number;
+  durationMillis: number;
+  staticDurationMillis?: number;
+  tier: RabbitTierId;
+  ratePerMin: number;
+  estimatedCostEgp: number;
+}

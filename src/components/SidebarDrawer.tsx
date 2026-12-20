@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Download,
@@ -26,14 +26,15 @@ interface SidebarDrawerProps {
   onClose: () => void;
   sessions: ChatSession[];
   activeSessionId: string;
-  activeTab: 'chat' | 'about';
+  activeTab: 'chat' | 'map' | 'about';
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
   onDeleteSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenAboutTab: () => void;
   onOpenPortal: () => void;
-  onOpenMapNotice: () => void;
+  onOpenMapTab: () => void;
+  isOnline?: boolean;
   authUser: AuthUserProfile | null;
   isOwner: boolean;
   onOpenAuthModal: () => void;
@@ -64,7 +65,8 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   onOpenSettings,
   onOpenAboutTab,
   onOpenPortal,
-  onOpenMapNotice,
+  onOpenMapTab,
+  isOnline = true,
   authUser,
   isOwner,
   onOpenAuthModal,
@@ -76,18 +78,48 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   introClassName = '',
   introStyle,
 }) => {
-  if (!isOpen) return null;
+  const [mobileMounted, setMobileMounted] = useState(isOpen);
+  const [mobileVisible, setMobileVisible] = useState(isOpen);
+
+  useEffect(() => {
+    if (!isMobileDrawer) return;
+    if (isOpen) {
+      setMobileMounted(true);
+      const raf = requestAnimationFrame(() => setMobileVisible(true));
+      return () => cancelAnimationFrame(raf);
+    } else {
+      setMobileVisible(false);
+      const timer = window.setTimeout(() => setMobileMounted(false), 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isOpen, isMobileDrawer]);
+
+  if (isMobileDrawer && !mobileMounted) return null;
 
   const content = (
     <aside
       aria-label="Rabbit AI Navigation and Chat History"
+      aria-hidden={!isMobileDrawer && !isOpen}
       style={!isMobileDrawer ? introStyle : undefined}
       className={`h-full flex flex-col justify-between bg-[#E4E7EC]/92 dark:bg-[#131314]/94 liquid-glass-strong select-none ${
         isMobileDrawer
-          ? 'w-[260px] max-w-[82vw] rounded-r-3xl pt-safe pb-safe spring-drawer-in'
-          : `w-[244px] shrink-0 ${introClassName}`
+          ? `w-[260px] max-w-[82vw] rounded-r-3xl pt-safe pb-safe transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              mobileVisible ? 'translate-x-0' : '-translate-x-full'
+            }`
+          : `shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isOpen ? 'w-[244px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
+            } ${introClassName}`
       }`}
     >
+      <div
+        className={`h-full flex flex-col justify-between ${
+          isMobileDrawer
+            ? 'w-full'
+            : `w-[244px] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isOpen ? 'translate-x-0' : '-translate-x-4'
+              }`
+        }`}
+      >
       {/* Top Header + New Chat */}
       <div className="p-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2 px-1">
@@ -269,17 +301,27 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         <button
           type="button"
           onClick={() => {
-            onOpenMapNotice();
+            onOpenMapTab();
             if (isMobileDrawer) onClose();
           }}
-          className="spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]"
+          className={`spring-tap w-full min-h-[34px] px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-xs ${
+            activeTab === 'map'
+              ? 'bg-white/85 dark:bg-white/[0.11] text-neutral-950 dark:text-white font-medium'
+              : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/[0.07]'
+          }`}
         >
           <span className="flex items-center gap-2 min-w-0">
             <MapIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t.map}</span>
           </span>
-          <span className="text-[10px] text-neutral-400 dark:text-neutral-500 shrink-0">
-            {t.androidApp}
+          <span
+            className={`text-[10px] shrink-0 ${
+              isOnline
+                ? 'text-teal-600 dark:text-teal-400 font-medium'
+                : 'text-amber-600 dark:text-amber-400 font-medium'
+            }`}
+          >
+            {isOnline ? 'Live' : 'Offline'}
           </span>
         </button>
 
@@ -356,14 +398,21 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           <span className="font-mono-code text-[10px]">V1.0.0</span>
         </div>
       </div>
+      </div>
     </aside>
   );
 
   if (isMobileDrawer) {
     return (
-      <div className="fixed inset-0 z-50 flex">
+      <div
+        className={`fixed inset-0 z-50 flex ${
+          mobileVisible ? 'pointer-events-auto' : 'pointer-events-none'
+        }`}
+      >
         <div
-          className="fixed inset-0 bg-black/55 backdrop-blur-sm transition-opacity"
+          className={`fixed inset-0 bg-black/55 backdrop-blur-sm transition-opacity duration-300 ${
+            mobileVisible ? 'opacity-100' : 'opacity-0'
+          }`}
           onClick={onClose}
           aria-hidden="true"
         />

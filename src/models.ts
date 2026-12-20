@@ -1,5 +1,35 @@
 export const RABBIT_APP_VERSION = 'V1.0.0';
+export const RABBIT_APP_LAST_UPDATED = 'December 20, 2026';
+export const RABBIT_APP_LAST_UPDATED_ISO = '2026-12-20T14:00:00Z';
 export const ZYNXOS_PORTAL_URL = 'https://zynx-os-web.vercel.app/';
+
+export interface RabbitMobilityTier {
+  id: 'standard' | 'pro' | 'ultra';
+  name: string;
+  ratePerMin: number;
+  tagline: string;
+}
+
+export const RABBIT_MOBILITY_TIERS: RabbitMobilityTier[] = [
+  {
+    id: 'standard',
+    name: 'Standard',
+    ratePerMin: 3,
+    tagline: 'Everyday city rides',
+  },
+  {
+    id: 'pro',
+    name: 'Pro',
+    ratePerMin: 3.35,
+    tagline: 'Extra comfort & range',
+  },
+  {
+    id: 'ultra',
+    name: 'Ultra',
+    ratePerMin: 3.95,
+    tagline: 'Flagship performance',
+  },
+];
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
 

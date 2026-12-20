@@ -16,6 +16,8 @@ import {
   Moon,
   Newspaper,
   PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -61,6 +63,7 @@ import { FloatingInputPill } from './components/FloatingInputPill';
 import { GeneratedImageCard } from './components/GeneratedImageCard';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { AboutTabView } from './components/AboutTabView';
+import { RabbitLiveMap } from './components/RabbitLiveMap';
 import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
 import {
   GoogleAuthModal,
@@ -69,6 +72,7 @@ import {
   PortalModal,
   SettingsModal,
   ShortcutsModal,
+  UpdateCheckModal,
 } from './components/Modals';
 import {
   DEFAULT_LANGUAGE_CODE,
@@ -96,6 +100,9 @@ const STORAGE_MODEL_KEY = 'rabbit_ai_selected_model';
 const STORAGE_CUSTOM_MODEL_KEY = 'rabbit_ai_custom_model_id';
 const STORAGE_VOICE_KEY = 'rabbit_ai_voice';
 const STORAGE_LANGUAGE_KEY = 'rabbit_ai_language';
+const STORAGE_DESKTOP_SIDEBAR_KEY = 'rabbit_ai_desktop_sidebar_open';
+const STORAGE_SPLIT_TOOLS_KEY = 'rabbit_ai_split_tools_open';
+const SESSION_ALIVE_KEY = 'rabbit_ai_session_alive';
 
 function createEmptySession(): ChatSession {
   const now = Date.now();
@@ -204,6 +211,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.classList.toggle(
+      'theme-system-blur',
+      themePreference === 'system'
+    );
     try {
       localStorage.setItem(STORAGE_THEME_KEY, themePreference);
     } catch {
@@ -351,8 +362,30 @@ export default function App() {
   };
 
   // Sessions & Chat State
-  const [sessions, setSessions] = useState<ChatSession[]>(loadSessionsFromStorage);
+  // When the user fully closes and reopens the app, sessionStorage is cleared so we
+  // start on the fresh Home Screen while keeping every previous chat safe in Recent Chats.
+  const isFreshAppLaunchRef = useRef<boolean>(false);
+  const [sessions, setSessions] = useState<ChatSession[]>(() => {
+    const loaded = loadSessionsFromStorage();
+    try {
+      const alive = sessionStorage.getItem(SESSION_ALIVE_KEY);
+      if (!alive) {
+        sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+        isFreshAppLaunchRef.current = true;
+        const existingEmpty = loaded.find((s) => s.messages.length === 0);
+        if (existingEmpty) return loaded;
+        return [createEmptySession(), ...loaded];
+      }
+    } catch {
+      // ignore sessionStorage errors
+    }
+    return loaded;
+  });
   const [activeSessionId, setActiveSessionId] = useState<string>(() => {
+    if (isFreshAppLaunchRef.current) {
+      const existingEmpty = sessions.find((s) => s.messages.length === 0);
+      return existingEmpty?.id ?? sessions[0]?.id ?? '';
+    }
     try {
       const savedId = localStorage.getItem(STORAGE_ACTIVE_ID_KEY);
       if (savedId) return savedId;
@@ -494,9 +527,59 @@ export default function App() {
   };
 
   // UI Controls & Tabs State
-  const [activeTab, setActiveTab] = useState<'chat' | 'about'>('chat');
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [activeTab, setActiveTab] = useState<'chat' | 'map' | 'about'>('chat');
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_DESKTOP_SIDEBAR_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const [splitToolsOpen, setSplitToolsOpen] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_SPLIT_TOOLS_KEY);
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch {
+      // ignore
+    }
+    return true;
+  });
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const toggleDesktopSidebar = useCallback((next?: boolean) => {
+    setDesktopSidebarOpen((prev) => {
+      const value = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem(STORAGE_DESKTOP_SIDEBAR_KEY, value ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return value;
+    });
+  }, []);
+
+  const toggleSplitTools = useCallback((next?: boolean) => {
+    setSplitToolsOpen((prev) => {
+      const value = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem(STORAGE_SPLIT_TOOLS_KEY, value ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return value;
+    });
+  }, []);
+
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  useEffect(() => {
+    const onQuotaExceeded = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsFocusSection, setSettingsFocusSection] = useState<
@@ -506,6 +589,7 @@ export default function App() {
   const [iosGuideOpen, setIosGuideOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mapNoticeOpen, setMapNoticeOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   const openModelSettings = useCallback(() => {
@@ -706,6 +790,7 @@ export default function App() {
         setIosGuideOpen(false);
         setShortcutsOpen(false);
         setMapNoticeOpen(false);
+        setUpdateModalOpen(false);
         setAuthModalOpen(false);
         setMobileDrawerOpen(false);
         return;
@@ -720,13 +805,15 @@ export default function App() {
       } else if (key === 'b') {
         e.preventDefault();
         if (layout.mode === 'desktop') {
-          setDesktopSidebarOpen((prev) => !prev);
+          toggleDesktopSidebar();
+        } else if (layout.mode === 'split-cluster') {
+          toggleSplitTools();
         } else {
           setMobileDrawerOpen((prev) => !prev);
         }
       } else if (key === 'm') {
         e.preventDefault();
-        setMapNoticeOpen((prev) => !prev);
+        setActiveTab((prev) => (prev === 'map' ? 'chat' : 'map'));
       } else if (e.shiftKey && key === 'l') {
         e.preventDefault();
         cycleThemeQuick();
@@ -737,7 +824,57 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNewChat, cycleThemeQuick, layout.mode]);
+  }, [handleNewChat, cycleThemeQuick, layout.mode, toggleDesktopSidebar, toggleSplitTools]);
+
+  const generateSmartChatTitle = useCallback(
+    async (
+      targetSessionId: string,
+      userMessageText: string,
+      assistantMessageText: string,
+      sessionCreatedAt: number,
+      allMessages: ChatMessage[]
+    ) => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (!hasServerKey && fallbackApiKey.trim()) {
+          headers['x-gemini-api-key'] = fallbackApiKey.trim();
+        }
+        const res = await fetch('/api/title', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            userMessage: userMessageText,
+            assistantMessage: assistantMessageText.slice(0, 600),
+            languageName: activeLanguageOption.englishName,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { title?: string };
+        const aiTitle = data.title?.trim();
+        if (!aiTitle) return;
+
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId ? { ...s, title: aiTitle } : s
+          )
+        );
+        if (authUser) {
+          syncChatSessionToFirestore(authUser.uid, {
+            id: targetSessionId,
+            title: aiTitle,
+            createdAt: sessionCreatedAt,
+            updatedAt: Date.now(),
+            messages: allMessages,
+          }).catch(() => {});
+        }
+      } catch {
+        // Keep the initial short prompt title silently if offline or unavailable
+      }
+    },
+    [hasServerKey, fallbackApiKey, activeLanguageOption.englishName, authUser]
+  );
 
   const sendMessage = useCallback(
     async (overridePrompt?: string) => {
@@ -752,9 +889,53 @@ export default function App() {
 
       stopAudioPlayback();
       setActiveTab('chat');
+
+      if (!isOnline) {
+        const offlineUserMsg: ChatMessage = {
+          id: `msg_${Date.now()}_u`,
+          role: 'user',
+          content: textToSend,
+          createdAt: Date.now(),
+          attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+        };
+        const offlineReply: ChatMessage = {
+          id: `msg_${Date.now()}_a`,
+          role: 'assistant',
+          content:
+            'You are currently in Offline Mode. I cannot reach the AI server until your network reconnects — you can still browse saved chats and open the Maps tab to calculate Rabbit Mobility fares offline.',
+          createdAt: Date.now(),
+          isError: true,
+          errorCode: 'GENERAL',
+        };
+        const targetId = activeSession.id;
+        const offlineTitle =
+          activeSession.messages.length === 0
+            ? (textToSend || 'Offline Note').slice(0, 42)
+            : activeSession.title;
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetId
+              ? {
+                  ...s,
+                  title: offlineTitle,
+                  updatedAt: Date.now(),
+                  messages: [...s.messages, offlineUserMsg, offlineReply],
+                }
+              : s
+          )
+        );
+        if (!overridePrompt) {
+          setInputValue('');
+          setAttachments([]);
+          setCreateImageMode(false);
+        }
+        return;
+      }
+
       setSendRippleTick((t) => t + 1);
 
       const targetSessionId = activeSession.id;
+      const isFirstTurn = activeSession.messages.length === 0;
       const userMsg: ChatMessage = {
         id: `msg_${Date.now()}_u`,
         role: 'user',
@@ -772,10 +953,9 @@ export default function App() {
       };
 
       const updatedMessages = [...activeSession.messages, userMsg];
-      const nextTitle =
-        activeSession.messages.length === 0
-          ? (textToSend || currentAttachments[0]?.name || 'New Chat').slice(0, 42)
-          : activeSession.title;
+      const nextTitle = isFirstTurn
+        ? (textToSend || currentAttachments[0]?.name || 'New Chat').slice(0, 42)
+        : activeSession.title;
 
       setSessions((prev) =>
         prev.map((s) =>
@@ -1020,19 +1200,29 @@ export default function App() {
           if (isEndpointMissing404 || errPayload.code === 'AUTH') {
             const recovered = await tryKeylessPollinationsClientFallback();
             if (recovered) {
+              const allMessages: ChatMessage[] = [
+                ...updatedMessages,
+                { ...assistantPlaceholder, content: finalAssistantText },
+              ];
               if (authUser) {
                 const completedSession: ChatSession = {
                   id: targetSessionId,
                   title: nextTitle,
                   createdAt: activeSession.createdAt,
                   updatedAt: Date.now(),
-                  messages: [
-                    ...updatedMessages,
-                    { ...assistantPlaceholder, content: finalAssistantText },
-                  ],
+                  messages: allMessages,
                 };
                 syncChatSessionToFirestore(authUser.uid, completedSession).catch((err) =>
                   console.warn('Firestore chat sync skipped:', err)
+                );
+              }
+              if (isFirstTurn) {
+                void generateSmartChatTitle(
+                  targetSessionId,
+                  textToSend,
+                  finalAssistantText,
+                  activeSession.createdAt,
+                  allMessages
                 );
               }
               return;
@@ -1155,6 +1345,15 @@ export default function App() {
           );
         }
 
+        const completedMessages: ChatMessage[] = [
+          ...updatedMessages,
+          {
+            ...assistantPlaceholder,
+            content: finalAssistantText,
+            ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
+          },
+        ];
+
         // Sync completed turn to Firestore if signed in
         if (authUser) {
           const completedSession: ChatSession = {
@@ -1162,16 +1361,21 @@ export default function App() {
             title: nextTitle,
             createdAt: activeSession.createdAt,
             updatedAt: Date.now(),
-            messages: [
-              ...updatedMessages,
-              {
-                ...assistantPlaceholder,
-                content: finalAssistantText,
-              },
-            ],
+            messages: completedMessages,
           };
           syncChatSessionToFirestore(authUser.uid, completedSession).catch((err) =>
             console.warn('Firestore chat sync skipped:', err)
+          );
+        }
+
+        // Automatically name the chat via AI after the first exchange
+        if (isFirstTurn) {
+          void generateSmartChatTitle(
+            targetSessionId,
+            textToSend,
+            finalAssistantText,
+            activeSession.createdAt,
+            completedMessages
           );
         }
       } catch (err: unknown) {
@@ -1250,7 +1454,9 @@ export default function App() {
       hasServerKey,
       fallbackApiKey,
       authUser,
+      isOnline,
       stopAudioPlayback,
+      generateSmartChatTitle,
     ]
   );
 
@@ -1948,7 +2154,7 @@ export default function App() {
           wakeWordEnabled={voice.wakeWordEnabled}
           wakeStatus={voice.wakeStatus}
           onToggleWakeWord={voice.toggleWakeWord}
-          onOpenMapNotice={() => setMapNoticeOpen(true)}
+          onOpenMapNotice={() => setActiveTab('map')}
           selectedModel={selectedModel}
           onSelectModel={handleSelectModel}
           onOpenModelSettings={openModelSettings}
@@ -1965,6 +2171,20 @@ export default function App() {
   const splitClusterToolsPane = (
     <div className="h-full min-h-0 flex flex-col justify-between gap-2 p-2.5 rounded-2xl liquid-glass overflow-y-auto">
       <div className="space-y-2">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="text-[11px] font-semibold text-neutral-600 dark:text-neutral-300 px-1 truncate">
+            Quick Menu
+          </span>
+          <button
+            type="button"
+            onClick={() => toggleSplitTools(false)}
+            aria-label="Collapse side menu"
+            title="Collapse menu (keeps closed on reopen)"
+            className="spring-tap min-h-[28px] min-w-[28px] rounded-lg flex items-center justify-center text-neutral-600 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <PanelRightClose className="w-3.5 h-3.5" />
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -2069,14 +2289,26 @@ export default function App() {
 
         <button
           type="button"
-          onClick={() => setMapNoticeOpen(true)}
-          className="spring-tap w-full min-h-[34px] px-2.5 rounded-xl text-xs flex items-center justify-between gap-2 text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10"
+          onClick={() => setActiveTab('map')}
+          className={`spring-tap w-full min-h-[34px] px-2.5 rounded-xl text-xs flex items-center justify-between gap-2 ${
+            activeTab === 'map'
+              ? 'bg-white/85 dark:bg-white/[0.11] font-medium text-neutral-950 dark:text-white'
+              : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
+          }`}
         >
           <span className="flex items-center gap-2">
             <MapIcon className="w-3.5 h-3.5" />
             <span>Map</span>
           </span>
-          <span className="text-[10px] text-neutral-400">Android App</span>
+          <span
+            className={`text-[10px] font-medium ${
+              isOnline
+                ? 'text-teal-600 dark:text-teal-400'
+                : 'text-amber-600 dark:text-amber-400'
+            }`}
+          >
+            {isOnline ? 'Live' : 'Offline'}
+          </span>
         </button>
         <a
           href={ZYNXOS_PORTAL_URL}
@@ -2105,85 +2337,115 @@ export default function App() {
   );
 
   return (
-    <div className="w-full h-[100dvh] flex overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
-      {/* Offline Banner */}
-      {!isOnline && (
-        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-1.5">
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>{t.offlineBanner}</span>
+    <div className="w-full h-[100dvh] flex flex-col overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
+      {/* Google Maps Platform Demo Key Quota Banner */}
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
         </div>
       )}
 
-      {/* Desktop Collapsible Liquid Glass Sidebar */}
-      {isDesktop && (
-        <SidebarDrawer
-          isOpen={desktopSidebarOpen}
-          isMobileDrawer={false}
-          onClose={() => setDesktopSidebarOpen(false)}
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          activeTab={activeTab}
-          onSelectSession={(id) => {
-            stopAudioPlayback();
-            setActiveSessionId(id);
-            setActiveTab('chat');
-          }}
-          onNewChat={handleNewChat}
-          onDeleteSession={handleDeleteSession}
-          onOpenSettings={openGeneralSettings}
-          onOpenAboutTab={() => setActiveTab('about')}
-          onOpenPortal={() => setPortalOpen(true)}
-          onOpenMapNotice={() => setMapNoticeOpen(true)}
-          authUser={authUser}
-          isOwner={isOwner}
-          onOpenAuthModal={() => setAuthModalOpen(true)}
-          onSignOut={() => void handleGoogleSignOut()}
-          pwaInstall={pwaInstall}
-          onOpenIOSGuide={() => setIosGuideOpen(true)}
-          isThinking={isStreaming}
-          t={t}
-          introClassName={introClass()}
-          introStyle={introStyle(180)}
-        />
-      )}
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+        {/* Automatic Offline Mode Banner */}
+        {!isOnline && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-2 shadow-md">
+            <WifiOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="whitespace-nowrap">{t.offlineBanner}</span>
+            {activeTab !== 'map' && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('map')}
+                className="underline font-semibold text-teal-600 dark:text-teal-400 whitespace-nowrap"
+              >
+                Fare Calc
+              </button>
+            )}
+          </div>
+        )}
 
-      {/* Mobile Portrait Slide-Over Liquid Glass Drawer */}
-      {isMobilePortrait && (
-        <SidebarDrawer
-          isOpen={mobileDrawerOpen}
-          isMobileDrawer={true}
-          onClose={() => setMobileDrawerOpen(false)}
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          activeTab={activeTab}
-          onSelectSession={(id) => {
-            stopAudioPlayback();
-            setActiveSessionId(id);
-            setActiveTab('chat');
-          }}
-          onNewChat={handleNewChat}
-          onDeleteSession={handleDeleteSession}
-          onOpenSettings={openGeneralSettings}
-          onOpenAboutTab={() => setActiveTab('about')}
-          onOpenPortal={() => setPortalOpen(true)}
-          onOpenMapNotice={() => setMapNoticeOpen(true)}
-          authUser={authUser}
-          isOwner={isOwner}
-          onOpenAuthModal={() => setAuthModalOpen(true)}
-          onSignOut={() => void handleGoogleSignOut()}
-          pwaInstall={pwaInstall}
-          onOpenIOSGuide={() => setIosGuideOpen(true)}
-          isThinking={isStreaming}
-          t={t}
-        />
-      )}
+        {/* Desktop Collapsible Liquid Glass Sidebar (Always mounted for smooth animation) */}
+        {isDesktop && (
+          <SidebarDrawer
+            isOpen={desktopSidebarOpen}
+            isMobileDrawer={false}
+            onClose={() => toggleDesktopSidebar(false)}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            activeTab={activeTab}
+            onSelectSession={(id) => {
+              stopAudioPlayback();
+              setActiveSessionId(id);
+              setActiveTab('chat');
+            }}
+            onNewChat={handleNewChat}
+            onDeleteSession={handleDeleteSession}
+            onOpenSettings={openGeneralSettings}
+            onOpenAboutTab={() => setActiveTab('about')}
+            onOpenPortal={() => setPortalOpen(true)}
+            onOpenMapTab={() => setActiveTab('map')}
+            isOnline={isOnline}
+            authUser={authUser}
+            isOwner={isOwner}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onSignOut={() => void handleGoogleSignOut()}
+            pwaInstall={pwaInstall}
+            onOpenIOSGuide={() => setIosGuideOpen(true)}
+            isThinking={isStreaming}
+            t={t}
+            introClassName={introClass()}
+            introStyle={introStyle(180)}
+          />
+        )}
+
+        {/* Mobile Portrait Slide-Over Liquid Glass Drawer */}
+        {isMobilePortrait && (
+          <SidebarDrawer
+            isOpen={mobileDrawerOpen}
+            isMobileDrawer={true}
+            onClose={() => setMobileDrawerOpen(false)}
+            sessions={sessions}
+            activeSessionId={activeSessionId}
+            activeTab={activeTab}
+            onSelectSession={(id) => {
+              stopAudioPlayback();
+              setActiveSessionId(id);
+              setActiveTab('chat');
+            }}
+            onNewChat={handleNewChat}
+            onDeleteSession={handleDeleteSession}
+            onOpenSettings={openGeneralSettings}
+            onOpenAboutTab={() => setActiveTab('about')}
+            onOpenPortal={() => setPortalOpen(true)}
+            onOpenMapTab={() => setActiveTab('map')}
+            isOnline={isOnline}
+            authUser={authUser}
+            isOwner={isOwner}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onSignOut={() => void handleGoogleSignOut()}
+            pwaInstall={pwaInstall}
+            onOpenIOSGuide={() => setIosGuideOpen(true)}
+            isThinking={isStreaming}
+            t={t}
+          />
+        )}
 
       {/* Main Content Area — Full-Bleed with Transparent Floating Header */}
       <div className="relative flex-1 min-w-0 min-h-0 h-full overflow-hidden">
-        {/* Transparent Top Header Overlay (messages scroll full-height behind buttons) */}
+        {/* Floating Top Header Overlay (live frosted blur in System Mode, transparent in Dark/Light) */}
         <header
           style={introStyle(120)}
-          className={`pointer-events-none absolute top-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 flex items-center justify-between gap-2 ${
+          className={`pointer-events-none absolute top-0 left-0 right-0 z-30 bg-transparent system-live-blur-chrome px-3 sm:px-5 flex items-center justify-between gap-2 ${
             isSplitCluster ? 'py-2' : 'pt-safe pb-1.5'
           } ${introClass()}`}
         >
@@ -2193,7 +2455,7 @@ export default function App() {
                 type="button"
                 onClick={() =>
                   isDesktop
-                    ? setDesktopSidebarOpen(true)
+                    ? toggleDesktopSidebar(true)
                     : setMobileDrawerOpen(true)
                 }
                 aria-label="Open navigation menu"
@@ -2221,7 +2483,7 @@ export default function App() {
           <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
             {isMobilePortrait ? (
               <div className="flex items-center gap-1">
-                {activeTab === 'about' && (
+                {activeTab !== 'chat' ? (
                   <button
                     type="button"
                     onClick={() => setActiveTab('chat')}
@@ -2230,17 +2492,26 @@ export default function App() {
                   >
                     Chat
                   </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('map')}
+                    title="Rabbit Mobility Live Maps"
+                    aria-label="Open Live Maps"
+                    className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  >
+                    <MapIcon className="w-4 h-4" />
+                  </button>
                 )}
-                <a
-                  href={ZYNXOS_PORTAL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(true)}
                   title="Check for Updates"
                   aria-label="Check for Updates"
                   className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
                   <RefreshCw className="w-4 h-4" />
-                </a>
+                </button>
                 <button
                   type="button"
                   onClick={handleNewChat}
@@ -2253,17 +2524,16 @@ export default function App() {
               </div>
             ) : (
               <>
-                <a
-                  href={ZYNXOS_PORTAL_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <button
+                  type="button"
+                  onClick={() => setUpdateModalOpen(true)}
                   className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t.checkForUpdates}</span>
-                </a>
+                </button>
 
-                {/* Tab Switcher: Chat / About App */}
+                {/* Tab Switcher: Chat / Maps / About App */}
                 <div className="flex items-center p-0.5 rounded-xl liquid-glass">
                   <button
                     type="button"
@@ -2279,6 +2549,18 @@ export default function App() {
                   </button>
                   <button
                     type="button"
+                    onClick={() => setActiveTab('map')}
+                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                      activeTab === 'map'
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
+                    }`}
+                  >
+                    <MapIcon className="w-3 h-3" />
+                    <span>{t.map}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setActiveTab('about')}
                     className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
                       activeTab === 'about'
@@ -2290,6 +2572,18 @@ export default function App() {
                     <span>{t.aboutApp}</span>
                   </button>
                 </div>
+
+                {isSplitCluster && !splitToolsOpen && activeTab === 'chat' && (
+                  <button
+                    type="button"
+                    onClick={() => toggleSplitTools(true)}
+                    title="Open side menu"
+                    aria-label="Open side menu"
+                    className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  >
+                    <PanelRightOpen className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
                 {isDesktop && (
                   <button
@@ -2357,22 +2651,43 @@ export default function App() {
 
         {/* Adaptive Full-Height Body */}
         <main className="w-full h-full flex overflow-hidden">
-          {activeTab === 'about' ? (
+          {activeTab === 'map' ? (
+            <RabbitLiveMap
+              isOnline={isOnline}
+              isDark={isDark}
+              languageCode={activeLanguageOption.code}
+              onSendTripToAI={(prompt) => {
+                setActiveTab('chat');
+                void sendMessage(prompt);
+              }}
+              onBackToChat={() => setActiveTab('chat')}
+            />
+          ) : activeTab === 'about' ? (
             <AboutTabView
               onBackToChat={() => setActiveTab('chat')}
               onOpenPortal={() => setPortalOpen(true)}
               backToChatLabel={t.backToChat}
             />
           ) : isSplitCluster ? (
-            <div className="w-full h-full grid grid-cols-[1.28fr_1fr] gap-2 px-2 pb-2 min-h-0 overflow-hidden">
-              <div className="h-full min-h-0 rounded-2xl bg-white/30 dark:bg-[#131314]/45 overflow-hidden flex flex-col">
+            <div className="w-full h-full flex gap-2 px-2 pb-2 min-h-0 overflow-hidden">
+              <div className="flex-1 min-w-0 h-full min-h-0 rounded-2xl bg-white/30 dark:bg-[#131314]/45 overflow-hidden flex flex-col">
                 {chatWorkspace}
               </div>
               <div
                 style={introStyle(180)}
-                className={`h-full min-h-0 pt-12 flex flex-col ${introClass()}`}
+                className={`h-full min-h-0 pt-12 flex flex-col shrink-0 overflow-hidden transition-[width,opacity] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  splitToolsOpen
+                    ? 'w-[280px] lg:w-[310px] opacity-100'
+                    : 'w-0 opacity-0 pointer-events-none'
+                } ${introClass()}`}
               >
-                {splitClusterToolsPane}
+                <div
+                  className={`w-[280px] lg:w-[310px] h-full min-h-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    splitToolsOpen ? 'translate-x-0' : 'translate-x-4'
+                  }`}
+                >
+                  {splitClusterToolsPane}
+                </div>
               </div>
             </div>
           ) : (
@@ -2381,6 +2696,7 @@ export default function App() {
             </div>
           )}
         </main>
+      </div>
       </div>
 
       {/* Modals */}
@@ -2448,6 +2764,12 @@ export default function App() {
       />
 
       <IOSInstallModal isOpen={iosGuideOpen} onClose={() => setIosGuideOpen(false)} />
+
+      <UpdateCheckModal
+        isOpen={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        isOnline={isOnline}
+      />
 
       <StartupIntroOverlay
         phase={introPhase}

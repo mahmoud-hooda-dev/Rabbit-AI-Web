@@ -2,12 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
   Check,
+  CheckCircle2,
+  Copy,
   Cpu,
   Download,
   ExternalLink,
   Globe,
   KeyRound,
   Keyboard,
+  Loader2,
   LogOut,
   Map as MapIcon,
   Monitor,
@@ -22,12 +25,15 @@ import {
   Trash2,
   Upload,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { AuthUserProfile, ChatSession, ThemePreference } from '../types';
 import {
   GEMINI_MODEL_PRESETS,
   GEMINI_VOICE_PRESETS,
+  RABBIT_APP_LAST_UPDATED,
+  RABBIT_APP_VERSION,
   ZYNXOS_PORTAL_URL,
   type GeminiVoiceId,
 } from '../models';
@@ -774,7 +780,27 @@ export const GoogleAuthModal: React.FC<{
   onSyncNow,
   t,
 }) => {
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
   if (!isOpen) return null;
+
+  const isUnauthorizedDomainError = Boolean(
+    authError &&
+      (authError.toLowerCase().includes('not authorized') ||
+        authError.toLowerCase().includes('authorized domains'))
+  );
+  const currentHost =
+    typeof window !== 'undefined' ? window.location.hostname : 'rabbit-ai-web.vercel.app';
+
+  const handleCopyDomain = async () => {
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedDomain(true);
+      window.setTimeout(() => setCopiedDomain(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
@@ -872,8 +898,33 @@ export const GoogleAuthModal: React.FC<{
             </p>
 
             {authError && (
-              <div className="p-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] leading-relaxed text-neutral-800 dark:text-neutral-200">
-                {authError}
+              <div className="p-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] text-[11px] leading-relaxed text-neutral-800 dark:text-neutral-200 space-y-2">
+                <p>{authError}</p>
+                {isUnauthorizedDomainError && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDomain()}
+                      className="spring-tap min-h-[30px] px-2.5 py-1 rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-black text-[10px] font-semibold inline-flex items-center gap-1"
+                    >
+                      {copiedDomain ? (
+                        <Check className="w-3 h-3" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{copiedDomain ? 'Domain copied' : `Copy ${currentHost}`}</span>
+                    </button>
+                    <a
+                      href="https://console.firebase.google.com/project/gen-lang-client-0395318233/authentication/settings"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="spring-tap min-h-[30px] px-2.5 py-1 rounded-lg bg-black/[0.08] dark:bg-white/[0.12] text-[10px] font-medium inline-flex items-center gap-1 hover:opacity-90"
+                    >
+                      <span>Firebase Console</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1140,6 +1191,186 @@ export const IOSInstallModal: React.FC<{ isOpen: boolean; onClose: () => void }>
         >
           Got it
         </button>
+      </div>
+    </div>
+  );
+};
+
+export const UpdateCheckModal: React.FC<{
+  isOpen: boolean;
+  onClose: () => void;
+  isOnline: boolean;
+}> = ({ isOpen, onClose, isOnline }) => {
+  const [checking, setChecking] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  const [version, setVersion] = useState<string>(RABBIT_APP_VERSION);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>(RABBIT_APP_LAST_UPDATED);
+  const [updateStatus, setUpdateStatus] = useState<
+    'idle' | 'up-to-date' | 'offline' | 'error'
+  >('idle');
+
+  const runCheck = async () => {
+    setChecking(true);
+    if (!isOnline) {
+      setUpdateStatus('offline');
+      setCheckedAt(new Date().toLocaleTimeString());
+      setChecking(false);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/health', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          version?: string;
+          lastUpdated?: string;
+        };
+        if (data.version) setVersion(data.version);
+        if (data.lastUpdated) {
+          const parsed = new Date(data.lastUpdated);
+          if (!Number.isNaN(parsed.getTime())) {
+            setLastUpdatedLabel(
+              parsed.toLocaleDateString(undefined, {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })
+            );
+          }
+        }
+      }
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        await reg?.update().catch(() => {});
+      }
+      setUpdateStatus('up-to-date');
+    } catch {
+      setUpdateStatus('error');
+    } finally {
+      setCheckedAt(new Date().toLocaleTimeString());
+      setChecking(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isOpen) {
+      void runCheck();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
+      <div
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="update-check-title"
+        className="spring-modal-in relative z-10 w-full max-w-sm rounded-3xl liquid-glass-strong p-5 space-y-4"
+      >
+        <div className="flex items-start justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
+              {checking ? (
+                <Loader2 className="w-4 h-4 animate-spin text-teal-500" />
+              ) : updateStatus === 'offline' ? (
+                <WifiOff className="w-4 h-4 text-amber-500" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-teal-500" />
+              )}
+            </div>
+            <div>
+              <h2
+                id="update-check-title"
+                className="font-display text-base font-semibold text-neutral-950 dark:text-white"
+              >
+                App Updates
+              </h2>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-code">
+                Rabbit AI {version}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close updates dialog"
+            className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/10"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-3 rounded-2xl bg-black/[0.04] dark:bg-white/[0.06] space-y-1.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-neutral-500 dark:text-neutral-400">Status</span>
+            <span className="font-semibold text-neutral-950 dark:text-white">
+              {checking
+                ? 'Checking...'
+                : updateStatus === 'offline'
+                  ? 'Offline Mode'
+                  : updateStatus === 'error'
+                    ? 'Could not reach server'
+                    : 'Up to date'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-neutral-500 dark:text-neutral-400">Last Updated</span>
+            <span className="font-medium text-neutral-900 dark:text-neutral-100">
+              {lastUpdatedLabel}
+            </span>
+          </div>
+          {checkedAt && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-500 dark:text-neutral-400">Last Checked</span>
+              <span className="font-mono-code text-[11px] text-neutral-700 dark:text-neutral-300">
+                {checkedAt}
+              </span>
+            </div>
+          )}
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+          For the most accurate updates, release notes, and latest ZynxOS tools, visit the{' '}
+          <strong className="text-neutral-950 dark:text-white">ZynxOS web app</strong>.
+        </p>
+
+        <div className="flex flex-col gap-2">
+          <a
+            href={ZYNXOS_PORTAL_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="spring-tap w-full min-h-[38px] px-3.5 py-2 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-90"
+          >
+            <span>Open ZynxOS Web App</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => void runCheck()}
+              disabled={checking}
+              className="spring-tap min-h-[36px] px-3 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] text-xs font-medium text-neutral-900 dark:text-white flex items-center justify-center gap-1.5 disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+              <span>Check Again</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="spring-tap min-h-[36px] px-3 rounded-xl bg-black/[0.06] dark:bg-white/[0.09] text-xs font-medium text-neutral-800 dark:text-neutral-200"
+            >
+              Close
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   );

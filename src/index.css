@@ -112,6 +112,51 @@
     inset 0 1px 1px rgba(255, 255, 255, 0.28);
 }
 
+/* System mode: live frosted blur surface instead of flat clear transparency */
+.theme-system-blur {
+  --bg-glass: rgba(244, 245, 248, 0.66);
+  --bg-glass-strong: rgba(246, 247, 250, 0.84);
+}
+
+.dark.theme-system-blur {
+  --bg-glass: rgba(20, 20, 22, 0.68);
+  --bg-glass-strong: rgba(22, 22, 25, 0.86);
+}
+
+.theme-system-blur .liquid-glass {
+  backdrop-filter: blur(32px) saturate(185%);
+  -webkit-backdrop-filter: blur(32px) saturate(185%);
+}
+
+.theme-system-blur .liquid-glass-strong {
+  backdrop-filter: blur(36px) saturate(190%);
+  -webkit-backdrop-filter: blur(36px) saturate(190%);
+}
+
+.theme-system-blur .liquid-glass-pill {
+  background: rgba(245, 246, 249, 0.68);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+}
+
+.dark.theme-system-blur .liquid-glass-pill {
+  background: rgba(22, 22, 25, 0.68);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+}
+
+.theme-system-blur .system-live-blur-chrome {
+  background: rgba(242, 244, 247, 0.56);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
+.dark.theme-system-blur .system-live-blur-chrome {
+  background: rgba(12, 12, 14, 0.58);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+}
+
 /* Water-ripple scan animation for Liquid Glass containers */
 @keyframes waterRippleScan {
   0% {
