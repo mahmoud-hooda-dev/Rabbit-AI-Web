@@ -76,7 +76,7 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
 
   return (
     <div className="relative flex-1 min-h-0 h-full overflow-y-auto overflow-x-hidden flex flex-col">
-      {/* Centered Ambient App Logo in the Background */}
+      {/* Centered Ambient App Logo: Maximizes first, then settles into subtle backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 sm:absolute flex items-center justify-center overflow-hidden z-0"
@@ -85,13 +85,16 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
           src="/rabbit-logo.png"
           alt=""
           draggable={false}
-          className="w-[240px] h-[240px] sm:w-[340px] sm:h-[340px] object-contain opacity-[0.14] dark:opacity-[0.18] select-none blur-[0.5px]"
+          className="w-[210px] h-[210px] sm:w-[290px] sm:h-[290px] object-contain select-none about-logo-maximize"
         />
       </div>
 
-      {/* Foreground Content (padded top so it clears transparent floating top header) */}
+      {/* Foreground Content (fades & sharpens in after logo maximize finishes) */}
       <div className="relative z-10 max-w-3xl mx-auto w-full px-4 sm:px-6 pt-16 sm:pt-18 pb-8 flex-1 flex flex-col justify-between gap-6">
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className="flex items-center justify-between gap-2 about-info-reveal"
+          style={{ animationDelay: '640ms' }}
+        >
           <button
             type="button"
             onClick={onBackToChat}
@@ -113,8 +116,11 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
         </div>
 
         {/* Center Hero Branding */}
-        <div className="py-4 sm:py-6 flex flex-col items-center justify-center text-center space-y-3 glass-text-reveal">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full liquid-glass text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+        <div className="py-4 sm:py-6 flex flex-col items-center justify-center text-center space-y-3">
+          <div
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full liquid-glass text-[11px] font-medium text-neutral-700 dark:text-neutral-300 about-info-reveal"
+            style={{ animationDelay: '700ms' }}
+          >
             <span>Rabbit AI Web App</span>
             <span className="opacity-40">·</span>
             <span className="font-mono-code font-semibold text-neutral-950 dark:text-white">
@@ -122,27 +128,37 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
             </span>
           </div>
 
-          <h1 className="font-display font-semibold tracking-tight text-2xl sm:text-4xl leading-[1.15] text-neutral-950 dark:text-white max-w-2xl">
+          <h1
+            className="font-display font-semibold tracking-tight text-2xl sm:text-4xl leading-[1.15] text-neutral-950 dark:text-white max-w-2xl about-info-reveal"
+            style={{ animationDelay: '760ms' }}
+          >
             powered by ZynxOS 3 <span className="opacity-45 font-normal">|</span> By Mahmoud
           </h1>
 
-          <p className="text-xs text-neutral-600 dark:text-neutral-400 max-w-md">
+          <p
+            className="text-xs text-neutral-600 dark:text-neutral-400 max-w-md about-info-reveal"
+            style={{ animationDelay: '820ms' }}
+          >
             Adaptive pure OLED Liquid Glass AI assistant built for phones, tablets, foldables, and desktops.
           </p>
         </div>
 
         {/* Compact Square-Shaped App Props Grid */}
         <div className="space-y-2 pb-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1">
+          <div
+            className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400 px-1 about-info-reveal"
+            style={{ animationDelay: '860ms' }}
+          >
             App Properties
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-            {appProps.map((prop) => {
+            {appProps.map((prop, idx) => {
               const Icon = prop.icon;
               return (
                 <div
                   key={prop.label}
-                  className="aspect-square rounded-2xl liquid-glass p-3 flex flex-col justify-between text-left glass-text-reveal"
+                  style={{ animationDelay: `${900 + idx * 55}ms` }}
+                  className="aspect-square rounded-2xl liquid-glass p-3 flex flex-col justify-between text-left about-info-reveal"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="w-7 h-7 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">

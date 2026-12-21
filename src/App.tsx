@@ -36,6 +36,7 @@ import type {
   ChatSession,
   GroundingSource,
   ThemePreference,
+  TripReceiptData,
 } from './types';
 import {
   DEFAULT_GEMINI_MODEL,
@@ -64,6 +65,7 @@ import { GeneratedImageCard } from './components/GeneratedImageCard';
 import { SidebarDrawer } from './components/SidebarDrawer';
 import { AboutTabView } from './components/AboutTabView';
 import { RabbitLiveMap } from './components/RabbitLiveMap';
+import { TripReceiptCard } from './components/TripReceiptCard';
 import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
 import {
   GoogleAuthModal,
@@ -528,6 +530,11 @@ export default function App() {
 
   // UI Controls & Tabs State
   const [activeTab, setActiveTab] = useState<'chat' | 'map' | 'about'>('chat');
+  const [aboutAnimKey, setAboutAnimKey] = useState(0);
+  const openAboutTab = useCallback(() => {
+    setAboutAnimKey((k) => k + 1);
+    setActiveTab('about');
+  }, []);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_DESKTOP_SIDEBAR_KEY);
@@ -870,7 +877,7 @@ export default function App() {
   );
 
   const sendMessage = useCallback(
-    async (overridePrompt?: string) => {
+    async (overridePrompt?: string, receipt?: TripReceiptData) => {
       const textToSend = (overridePrompt ?? inputValue).trim();
       const currentAttachments = overridePrompt ? [] : attachments;
       const shouldGenerateImage =
@@ -943,6 +950,7 @@ export default function App() {
         role: 'assistant',
         content: '',
         createdAt: Date.now(),
+        ...(receipt ? { receipt } : {}),
       };
 
       const updatedMessages = [...activeSession.messages, userMsg];
@@ -1195,7 +1203,11 @@ export default function App() {
             if (recovered) {
               const allMessages: ChatMessage[] = [
                 ...updatedMessages,
-                { ...assistantPlaceholder, content: finalAssistantText },
+                {
+                  ...assistantPlaceholder,
+                  content: finalAssistantText,
+                  ...(receipt ? { receipt } : {}),
+                },
               ];
               if (authUser) {
                 const completedSession: ChatSession = {
@@ -1344,6 +1356,7 @@ export default function App() {
             ...assistantPlaceholder,
             content: finalAssistantText,
             ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
+            ...(receipt ? { receipt } : {}),
           },
         ];
 
@@ -1960,6 +1973,9 @@ export default function App() {
                     </div>
 
                     <div className="flex-1 min-w-0 space-y-1.5 bg-transparent">
+                      {/* Stylized Rabbit Mobility Trip Receipt Card */}
+                      {msg.receipt && <TripReceiptCard receipt={msg.receipt} />}
+
                       {/* Generated AI Image Card (Free Unlimited Pollinations Flux + Turbo Fallback) */}
                       {msg.generatedImages && msg.generatedImages.length > 0 && (
                         <div className="flex flex-wrap gap-2">
@@ -2182,7 +2198,8 @@ export default function App() {
           <button
             type="button"
             onClick={handleNewChat}
-            className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5"
+            style={{ animationDelay: '30ms' }}
+            className="spring-tap tablet-pane-item-in min-h-[36px] px-2.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-xs font-medium flex items-center justify-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t.newChat}</span>
@@ -2190,7 +2207,8 @@ export default function App() {
           <button
             type="button"
             onClick={openGeneralSettings}
-            className="spring-tap min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-medium flex items-center justify-center gap-1.5"
+            style={{ animationDelay: '70ms' }}
+            className="spring-tap tablet-pane-item-in min-h-[36px] px-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-medium flex items-center justify-center gap-1.5"
           >
             <SettingsIcon className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{t.settings}</span>
@@ -2317,7 +2335,7 @@ export default function App() {
           <button
             type="button"
             onClick={() =>
-              setActiveTab((prev) => (prev === 'about' ? 'chat' : 'about'))
+              activeTab === 'about' ? setActiveTab('chat') : openAboutTab()
             }
             className="spring-tap flex items-center gap-1 hover:text-neutral-900 dark:hover:text-white font-medium"
           >
@@ -2366,7 +2384,7 @@ export default function App() {
             onNewChat={handleNewChat}
             onDeleteSession={handleDeleteSession}
             onOpenSettings={openGeneralSettings}
-            onOpenAboutTab={() => setActiveTab('about')}
+            onOpenAboutTab={openAboutTab}
             onOpenPortal={() => setPortalOpen(true)}
             onOpenMapTab={() => setActiveTab('map')}
             isOnline={isOnline}
@@ -2400,7 +2418,7 @@ export default function App() {
             onNewChat={handleNewChat}
             onDeleteSession={handleDeleteSession}
             onOpenSettings={openGeneralSettings}
-            onOpenAboutTab={() => setActiveTab('about')}
+            onOpenAboutTab={openAboutTab}
             onOpenPortal={() => setPortalOpen(true)}
             onOpenMapTab={() => setActiveTab('map')}
             isOnline={isOnline}
@@ -2460,20 +2478,24 @@ export default function App() {
               <div className="flex items-center gap-1">
                 {activeTab !== 'chat' ? (
                   <button
+                    key="mobile-chat-btn"
                     type="button"
                     onClick={() => setActiveTab('chat')}
                     aria-label="Back to Chat"
-                    className="spring-tap min-h-[36px] px-3 rounded-full liquid-glass text-xs font-medium text-neutral-900 dark:text-white"
+                    style={{ animationDelay: '0ms' }}
+                    className="spring-tap menu-bar-btn-in min-h-[36px] px-3 rounded-full liquid-glass text-xs font-medium text-neutral-900 dark:text-white"
                   >
                     Chat
                   </button>
                 ) : (
                   <button
+                    key="mobile-map-btn"
                     type="button"
                     onClick={() => setActiveTab('map')}
                     title="Rabbit Mobility Live Maps"
                     aria-label="Open Live Maps"
-                    className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                    style={{ animationDelay: '0ms' }}
+                    className="spring-tap menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                   >
                     <MapIcon className="w-4 h-4" />
                   </button>
@@ -2483,7 +2505,8 @@ export default function App() {
                   onClick={() => setUpdateModalOpen(true)}
                   title="Check for Updates"
                   aria-label="Check for Updates"
-                  className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  style={{ animationDelay: '45ms' }}
+                  className="spring-tap menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
@@ -2492,7 +2515,8 @@ export default function App() {
                   onClick={handleNewChat}
                   title="New Chat"
                   aria-label="New Chat"
-                  className="spring-tap min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  style={{ animationDelay: '90ms' }}
+                  className="spring-tap menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -2502,48 +2526,61 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
-                  className="spring-tap min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                  style={{ animationDelay: '20ms' }}
+                  className="spring-tap menu-bar-btn-in min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t.checkForUpdates}</span>
                 </button>
 
-                {/* Tab Switcher: Chat / Maps / About App */}
-                <div className="flex items-center p-0.5 rounded-xl liquid-glass">
+                {/* Tab Switcher with Smooth Sliding Active Pill: Chat / Maps / About App */}
+                <div className="relative grid grid-cols-3 p-0.5 rounded-xl liquid-glass">
+                  <span
+                    aria-hidden="true"
+                    className="sliding-tab-indicator pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-lg bg-neutral-900 dark:bg-white shadow-sm"
+                    style={{
+                      transform:
+                        activeTab === 'chat'
+                          ? 'translateX(0%)'
+                          : activeTab === 'map'
+                            ? 'translateX(100%)'
+                            : 'translateX(200%)',
+                    }}
+                  />
                   <button
                     type="button"
                     onClick={() => setActiveTab('chat')}
-                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`relative z-10 spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-200 ${
                       activeTab === 'chat'
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        ? 'text-white dark:text-black'
                         : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
                     }`}
                   >
-                    <MessageSquare className="w-3 h-3" />
+                    <MessageSquare className="w-3 h-3 shrink-0" />
                     <span>{t.chat}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setActiveTab('map')}
-                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                    className={`relative z-10 spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-200 ${
                       activeTab === 'map'
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        ? 'text-white dark:text-black'
                         : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
                     }`}
                   >
-                    <MapIcon className="w-3 h-3" />
+                    <MapIcon className="w-3 h-3 shrink-0" />
                     <span>{t.map}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('about')}
-                    className={`spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center gap-1.5 whitespace-nowrap ${
+                    onClick={openAboutTab}
+                    className={`relative z-10 spring-tap min-h-[30px] px-2.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors duration-200 ${
                       activeTab === 'about'
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        ? 'text-white dark:text-black'
                         : 'text-neutral-700 dark:text-neutral-300 hover:text-neutral-950 dark:hover:text-white'
                     }`}
                   >
-                    <Info className="w-3 h-3" />
+                    <Info className="w-3 h-3 shrink-0" />
                     <span>{t.aboutApp}</span>
                   </button>
                 </div>
@@ -2631,14 +2668,15 @@ export default function App() {
               isOnline={isOnline}
               isDark={isDark}
               languageCode={activeLanguageOption.code}
-              onSendTripToAI={(prompt) => {
+              onSendTripToAI={(prompt, receipt) => {
                 setActiveTab('chat');
-                void sendMessage(prompt);
+                void sendMessage(prompt, receipt);
               }}
               onBackToChat={() => setActiveTab('chat')}
             />
           ) : activeTab === 'about' ? (
             <AboutTabView
+              key={aboutAnimKey}
               onBackToChat={() => setActiveTab('chat')}
               onOpenPortal={() => setPortalOpen(true)}
               backToChatLabel={t.backToChat}

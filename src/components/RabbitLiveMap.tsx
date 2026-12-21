@@ -3,40 +3,53 @@ import {
   LngLatBounds,
   Map as MapLibreMap,
   Marker,
+  setWorkerUrl,
   type GeoJSONSource,
   type LngLatLike,
   type MapLayerMouseEvent,
   type StyleSpecification,
 } from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowUpDown,
+  BatteryCharging,
   Box,
   ChevronDown,
   ChevronUp,
   Clock,
+  Crosshair,
   Loader2,
   LocateFixed,
   MapPin,
   Minus,
   Navigation,
   Plus,
+  ReceiptText,
   RotateCw,
   Route as RouteIcon,
-  Search,
-  Send,
+  ShieldCheck,
   WifiOff,
   X,
 } from 'lucide-react';
 import { RABBIT_MOBILITY_TIERS } from '../models';
-import type { MapModeId, RabbitTierId } from '../types';
+import type { MapModeId, RabbitTierId, TripReceiptData } from '../types';
+import {
+  buildReceiptPromptForAI,
+  computeOfflineTripReceipt,
+  computeTierBreakdown,
+  computeTripReceipt,
+} from '../utils/rabbitMobility';
+
+setWorkerUrl(maplibreWorkerUrl);
 
 interface RabbitLiveMapProps {
   isOnline: boolean;
   isDark: boolean;
   languageCode: string;
-  onSendTripToAI: (prompt: string) => void;
+  onSendTripToAI: (prompt: string, receipt: TripReceiptData) => void;
   onBackToChat: () => void;
 }
 
@@ -44,6 +57,14 @@ interface Coordinates {
   lat: number;
   lng: number;
   accuracy?: number;
+  timestamp?: number;
+}
+
+interface PlacePoint {
+  lat: number;
+  lng: number;
+  label: string;
+  subtitle?: string;
 }
 
 interface PlaceSuggestion {
@@ -65,55 +86,30 @@ interface RouteData {
 
 const DEFAULT_FALLBACK_CENTER: [number, number] = [31.2357, 30.0444]; // Cairo [lng, lat]
 
-const MAP_MODES: Array<{ id: MapModeId; label: string }> = [
-  { id: 'roadmap', label: 'Normal' },
-  { id: 'satellite', label: 'Satellite' },
-  { id: 'terrain', label: 'Terrain' },
-  { id: 'hybrid', label: 'Hybrid' },
+const MAP_MODES: Array<{ id: MapModeId; label: string; badge: string }> = [
+  { id: 'satellite', label: 'Satellite', badge: 'Satellite Imagery' },
+  { id: 'terrain', label: 'Terrain', badge: 'Topo Terrain' },
+  { id: 'hybrid', label: 'Hybrid', badge: 'Hybrid + Roads' },
 ];
 
 const BASE_LAYER_IDS = {
-  normalLight: 'layer-normal-light',
-  normalDark: 'layer-normal-dark',
   satellite: 'layer-satellite',
   terrain: 'layer-terrain',
   terrainHillshade: 'layer-terrain-hillshade',
-  hybridLabels: 'layer-hybrid-labels',
+  hybridTransport: 'layer-hybrid-transport',
+  hybridBoundaries: 'layer-hybrid-boundaries',
+  hybridCartoLabels: 'layer-hybrid-carto-labels',
 } as const;
 
 function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): StyleSpecification {
-  const showNormalLight = initialMode === 'roadmap' && !isDark;
-  const showNormalDark = initialMode === 'roadmap' && isDark;
   const showSatellite = initialMode === 'satellite' || initialMode === 'hybrid';
   const showTerrain = initialMode === 'terrain';
-  const showHybridLabels = initialMode === 'hybrid';
+  const showHybrid = initialMode === 'hybrid';
 
   return {
     version: 8,
-    name: 'Rabbit Mobility Multi-Mode Map',
+    name: 'Rabbit Mobility Satellite Terrain Hybrid Map',
     sources: {
-      'carto-voyager': {
-        type: 'raster',
-        tiles: [
-          'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-          'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-          'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-        ],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© OpenStreetMap © CARTO',
-      },
-      'carto-dark': {
-        type: 'raster',
-        tiles: [
-          'https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-          'https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-          'https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
-        ],
-        tileSize: 256,
-        maxzoom: 19,
-        attribution: '© OpenStreetMap © CARTO',
-      },
       'esri-satellite': {
         type: 'raster',
         tiles: [
@@ -123,16 +119,32 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         maxzoom: 19,
         attribution: '© Esri, Maxar, Earthstar Geographics',
       },
-      'opentopomap': {
+      'esri-topo': {
         type: 'raster',
         tiles: [
-          'https://a.tile.opentopomap.org/{z}/{x}/{y}.png',
-          'https://b.tile.opentopomap.org/{z}/{x}/{y}.png',
-          'https://c.tile.opentopomap.org/{z}/{x}/{y}.png',
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
         ],
         tileSize: 256,
-        maxzoom: 17,
-        attribution: '© OpenStreetMap © OpenTopoMap (CC-BY-SA)',
+        maxzoom: 19,
+        attribution: '© Esri, HERE, Garmin, OpenStreetMap',
+      },
+      'esri-transportation': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© Esri',
+      },
+      'esri-boundaries': {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: '© Esri',
       },
       'carto-labels': {
         type: 'raster',
@@ -172,32 +184,22 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         id: 'background-base',
         type: 'background',
         paint: {
-          'background-color': isDark ? '#0a0a0c' : '#e8ecf0',
+          'background-color': isDark ? '#09090b' : '#dfe4ea',
         },
-      },
-      {
-        id: BASE_LAYER_IDS.normalLight,
-        type: 'raster',
-        source: 'carto-voyager',
-        layout: { visibility: showNormalLight ? 'visible' : 'none' },
-      },
-      {
-        id: BASE_LAYER_IDS.normalDark,
-        type: 'raster',
-        source: 'carto-dark',
-        layout: { visibility: showNormalDark ? 'visible' : 'none' },
       },
       {
         id: BASE_LAYER_IDS.satellite,
         type: 'raster',
         source: 'esri-satellite',
         layout: { visibility: showSatellite ? 'visible' : 'none' },
+        paint: { 'raster-fade-duration': 180 },
       },
       {
         id: BASE_LAYER_IDS.terrain,
         type: 'raster',
-        source: 'opentopomap',
+        source: 'esri-topo',
         layout: { visibility: showTerrain ? 'visible' : 'none' },
+        paint: { 'raster-fade-duration': 180 },
       },
       {
         id: BASE_LAYER_IDS.terrainHillshade,
@@ -205,16 +207,32 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         source: 'terrain-dem',
         layout: { visibility: showTerrain ? 'visible' : 'none' },
         paint: {
-          'hillshade-exaggeration': 0.45,
-          'hillshade-shadow-color': 'rgba(15, 23, 42, 0.55)',
-          'hillshade-highlight-color': 'rgba(255, 255, 255, 0.45)',
+          'hillshade-exaggeration': 0.72,
+          'hillshade-shadow-color': 'rgba(15, 23, 42, 0.62)',
+          'hillshade-highlight-color': 'rgba(255, 255, 255, 0.52)',
+          'hillshade-accent-color': 'rgba(14, 116, 144, 0.25)',
         },
       },
       {
-        id: BASE_LAYER_IDS.hybridLabels,
+        id: BASE_LAYER_IDS.hybridTransport,
+        type: 'raster',
+        source: 'esri-transportation',
+        layout: { visibility: showHybrid ? 'visible' : 'none' },
+        paint: { 'raster-fade-duration': 180, 'raster-opacity': 0.92 },
+      },
+      {
+        id: BASE_LAYER_IDS.hybridBoundaries,
+        type: 'raster',
+        source: 'esri-boundaries',
+        layout: { visibility: showHybrid ? 'visible' : 'none' },
+        paint: { 'raster-fade-duration': 180, 'raster-opacity': 0.95 },
+      },
+      {
+        id: BASE_LAYER_IDS.hybridCartoLabels,
         type: 'raster',
         source: 'carto-labels',
-        layout: { visibility: showHybridLabels ? 'visible' : 'none' },
+        layout: { visibility: showHybrid ? 'visible' : 'none' },
+        paint: { 'raster-fade-duration': 180, 'raster-opacity': 0.68 },
       },
       {
         id: 'gps-accuracy-fill',
@@ -222,7 +240,7 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         source: 'gps-accuracy-source',
         paint: {
           'fill-color': '#0ea5e9',
-          'fill-opacity': 0.14,
+          'fill-opacity': 0.16,
         },
       },
       {
@@ -232,7 +250,7 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         paint: {
           'line-color': '#38bdf8',
           'line-width': 1.5,
-          'line-opacity': 0.55,
+          'line-opacity': 0.65,
         },
       },
       {
@@ -244,9 +262,9 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
           'line-cap': 'round',
         },
         paint: {
-          'line-color': '#0f172a',
+          'line-color': '#000000',
           'line-width': 8,
-          'line-opacity': 0.35,
+          'line-opacity': 0.55,
         },
       },
       {
@@ -260,7 +278,7 @@ function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): Style
         paint: {
           'line-color': '#14b8a6',
           'line-width': 5,
-          'line-opacity': 0.95,
+          'line-opacity': 0.96,
         },
       },
     ],
@@ -319,24 +337,6 @@ function haversineDistanceMeters(
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function formatDurationMinutes(seconds: number): string {
-  const totalMins = Math.max(1, Math.round(seconds / 60));
-  if (totalMins < 60) return `${totalMins} min`;
-  const hrs = Math.floor(totalMins / 60);
-  const mins = totalMins % 60;
-  return mins > 0 ? `${hrs}h ${mins}m` : `${hrs}h`;
-}
-
-function formatDistanceKm(meters: number): string {
-  if (meters < 1000) return `${(meters / 1000).toFixed(2)} km`;
-  return `${(meters / 1000).toFixed(1)} km`;
-}
-
-function calculateCostEgp(durationSeconds: number, ratePerMin: number): number {
-  const exactMinutes = Math.max(1, durationSeconds / 60);
-  return Number((exactMinutes * ratePerMin).toFixed(2));
-}
-
 function formatPhotonSuggestion(feature: {
   geometry?: { coordinates?: [number, number] };
   properties?: Record<string, string | number | undefined>;
@@ -375,15 +375,6 @@ interface NominatimItem {
   name?: string;
   display_name: string;
   type?: string;
-  address?: {
-    road?: string;
-    neighbourhood?: string;
-    suburb?: string;
-    city?: string;
-    town?: string;
-    state?: string;
-    country?: string;
-  };
 }
 
 function formatNominatimSuggestion(item: NominatimItem): PlaceSuggestion {
@@ -409,7 +400,6 @@ async function searchPlacesWithFallback(
   biasLng: number,
   signal: AbortSignal
 ): Promise<PlaceSuggestion[]> {
-  // Primary: Photon geocoding API biased near the user's real GPS location
   try {
     const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6&lat=${encodeURIComponent(biasLat)}&lon=${encodeURIComponent(biasLng)}`;
     const res = await fetch(photonUrl, { signal });
@@ -423,15 +413,12 @@ async function searchPlacesWithFallback(
       const items = (data.features ?? [])
         .map(formatPhotonSuggestion)
         .filter((x): x is PlaceSuggestion => x !== null);
-      if (items.length > 0) {
-        return items;
-      }
+      if (items.length > 0) return items;
     }
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
 
-  // Fallback: OpenStreetMap Nominatim (Egypt-focused)
   const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(query)}&countrycodes=eg&limit=6&addressdetails=1`;
   const nomRes = await fetch(nomUrl, { signal });
   if (!nomRes.ok) return [];
@@ -470,7 +457,6 @@ async function fetchOsrmRoute(
     const res = await fetch(url, { signal });
     if (res.ok) {
       const data = (await res.json()) as {
-        code?: string;
         routes?: Array<{
           distance: number;
           duration: number;
@@ -490,7 +476,6 @@ async function fetchOsrmRoute(
     if (err instanceof DOMException && err.name === 'AbortError') throw err;
   }
 
-  // Clean fallback estimate if OSRM is unreachable
   const straightMeters = haversineDistanceMeters(
     origin.lat,
     origin.lng,
@@ -498,7 +483,7 @@ async function fetchOsrmRoute(
     destination.lng
   );
   const roadMeters = straightMeters * 1.28;
-  const estSeconds = (roadMeters / 1000 / 32) * 3600; // ~32 km/h urban avg
+  const estSeconds = (roadMeters / 1000 / 28) * 3600;
   return {
     distanceMeters: roadMeters,
     durationSeconds: estSeconds,
@@ -521,6 +506,18 @@ function createUserLocationMarkerElement(): HTMLElement {
   return wrapper;
 }
 
+function createOriginPinElement(): HTMLElement {
+  const el = document.createElement('div');
+  el.setAttribute('aria-label', 'Trip starting point');
+  el.style.width = '18px';
+  el.style.height = '18px';
+  el.style.borderRadius = '9999px';
+  el.style.background = '#14b8a6';
+  el.style.border = '3px solid #ffffff';
+  el.style.boxShadow = '0 4px 12px rgba(0,0,0,0.4)';
+  return el;
+}
+
 function createDestinationPinElement(): HTMLElement {
   const el = document.createElement('div');
   el.className = 'rabbit-dest-pin';
@@ -536,7 +533,7 @@ function createDestinationPinElement(): HTMLElement {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Offline Mode Trip Calculator                                                */
+/* Offline Mode Trip Calculator (Uses Logical Physics & Battery Estimation)    */
 /* -------------------------------------------------------------------------- */
 
 const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
@@ -545,10 +542,10 @@ const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
   const [selectedTier, setSelectedTier] = useState<RabbitTierId>('standard');
   const [minutes, setMinutes] = useState(15);
 
-  const tierObj =
-    RABBIT_MOBILITY_TIERS.find((t) => t.id === selectedTier) ??
-    RABBIT_MOBILITY_TIERS[0];
-  const estimatedCost = Number((Math.max(1, minutes) * tierObj.ratePerMin).toFixed(2));
+  const receipt = useMemo(
+    () => computeOfflineTripReceipt(selectedTier, minutes),
+    [selectedTier, minutes]
+  );
 
   return (
     <div className="w-full h-full flex items-center justify-center px-4 pt-16 pb-8 overflow-y-auto">
@@ -640,26 +637,34 @@ const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
               className="w-24 min-h-[34px] px-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-xs font-mono-code focus:outline-none"
             />
             <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              minutes × {tierObj.ratePerMin} EGP/min
+              minutes × {receipt.ratePerMin} EGP/min
             </span>
           </div>
         </div>
 
-        <div className="p-3.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07] flex items-center justify-between">
-          <div>
-            <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              Rabbit {tierObj.name} Estimate
+        <div className="grid grid-cols-3 gap-2">
+          <div className="p-2.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+            <div className="text-[10px] text-neutral-500 dark:text-neutral-400">Cost</div>
+            <div className="font-display text-base font-semibold text-neutral-950 dark:text-white">
+              {receipt.costEgp.toFixed(1)}
             </div>
-            <div className="text-2xl font-display font-semibold text-neutral-950 dark:text-white">
-              {estimatedCost.toFixed(2)}{' '}
-              <span className="text-xs font-normal text-neutral-500 dark:text-neutral-400">
-                EGP
-              </span>
-            </div>
+            <div className="text-[9px] text-neutral-500 dark:text-neutral-400">EGP</div>
           </div>
-          <div className="text-right text-[11px] text-neutral-500 dark:text-neutral-400">
-            <div>Offline calc</div>
-            <div>No live routing</div>
+          <div className="p-2.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+            <div className="text-[10px] text-neutral-500 dark:text-neutral-400">Est. Dist.</div>
+            <div className="font-display text-base font-semibold text-neutral-950 dark:text-white">
+              {receipt.distanceKm.toFixed(1)}
+            </div>
+            <div className="text-[9px] text-neutral-500 dark:text-neutral-400">km</div>
+          </div>
+          <div className="p-2.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
+            <div className="text-[10px] text-neutral-500 dark:text-neutral-400">Battery</div>
+            <div className="font-display text-base font-semibold text-neutral-950 dark:text-white">
+              -{receipt.batteryUsedPct.toFixed(0)}%
+            </div>
+            <div className="text-[9px] text-neutral-500 dark:text-neutral-400">
+              {receipt.energyWh.toFixed(0)} Wh
+            </div>
           </div>
         </div>
       </div>
@@ -668,7 +673,7 @@ const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
 };
 
 /* -------------------------------------------------------------------------- */
-/* Main MapLibre GL JS Live Map                                                */
+/* Main MapLibre GL JS Live Map (Satellite / Terrain / Hybrid + 3D + From/To) */
 /* -------------------------------------------------------------------------- */
 
 export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
@@ -681,41 +686,46 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const userMarkerRef = useRef<Marker | null>(null);
+  const originMarkerRef = useRef<Marker | null>(null);
   const destMarkerRef = useRef<Marker | null>(null);
   const hasCenteredOnGpsRef = useRef(false);
   const watchIdRef = useRef<number | null>(null);
   const is3DRef = useRef(false);
   const isDarkRef = useRef(isDark);
-  const mapModeRef = useRef<MapModeId>('roadmap');
+  const mapModeRef = useRef<MapModeId>('hybrid');
+  const activeFieldRef = useRef<'from' | 'to'>('to');
 
   const [mapReady, setMapReady] = useState(false);
-  const [mapMode, setMapMode] = useState<MapModeId>('roadmap');
+  const [mapMode, setMapMode] = useState<MapModeId>('hybrid');
   const [is3D, setIs3D] = useState(false);
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [selectedTier, setSelectedTier] = useState<RabbitTierId>('standard');
 
   // GPS State
   const [userGps, setUserGps] = useState<Coordinates | null>(null);
-  const [gpsStatus, setGpsStatus] = useState<'locating' | 'active' | 'denied' | 'error'>(
+  const userGpsRef = useRef<Coordinates | null>(null);
+  const [gpsStatus, setGpsStatus] = useState<'prompt' | 'locating' | 'active' | 'denied' | 'error'>(
     'locating'
   );
   const [gpsBannerDismissed, setGpsBannerDismissed] = useState(false);
 
-  // Search & Autocomplete State
-  const [searchQuery, setSearchQuery] = useState('');
+  // Dual From / To State
+  const [activeField, setActiveField] = useState<'from' | 'to'>('to');
+  const [useGpsForOrigin, setUseGpsForOrigin] = useState(true);
+  const [fromPoint, setFromPoint] = useState<PlacePoint | null>(null);
+  const [fromQuery, setFromQuery] = useState('');
+  const [toPoint, setToPoint] = useState<PlacePoint | null>(null);
+  const [toQuery, setToQuery] = useState('');
+
+  // Autocomplete State
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
-  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [dropdownField, setDropdownField] = useState<'from' | 'to' | null>(null);
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
-  const skipNextSearchRef = useRef(false);
+  const skipNextFromSearchRef = useRef(false);
+  const skipNextToSearchRef = useRef(false);
 
-  // Destination & OSRM Route State
-  const [destination, setDestination] = useState<{
-    lat: number;
-    lng: number;
-    label: string;
-    subtitle?: string;
-  } | null>(null);
+  // Route State
   const [routeLoading, setRouteLoading] = useState(false);
   const [routeData, setRouteData] = useState<RouteData | null>(null);
   const [routeError, setRouteError] = useState<string | null>(null);
@@ -732,7 +742,14 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     mapModeRef.current = mapMode;
   }, [mapMode]);
 
-  // Apply layer visibility for mode + Light/Dark without touching camera or 3D terrain!
+  useEffect(() => {
+    activeFieldRef.current = activeField;
+  }, [activeField]);
+
+  useEffect(() => {
+    userGpsRef.current = userGps;
+  }, [userGps]);
+
   const applyLayerVisibility = useCallback(
     (map: MapLibreMap, mode: MapModeId, dark: boolean) => {
       const setVis = (id: string, visible: boolean) => {
@@ -741,28 +758,34 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         }
       };
 
-      setVis(BASE_LAYER_IDS.normalLight, mode === 'roadmap' && !dark);
-      setVis(BASE_LAYER_IDS.normalDark, mode === 'roadmap' && dark);
-      setVis(BASE_LAYER_IDS.satellite, mode === 'satellite' || mode === 'hybrid');
-      setVis(BASE_LAYER_IDS.terrain, mode === 'terrain');
-      setVis(BASE_LAYER_IDS.terrainHillshade, mode === 'terrain');
-      setVis(BASE_LAYER_IDS.hybridLabels, mode === 'hybrid');
+      const isSat = mode === 'satellite';
+      const isTer = mode === 'terrain';
+      const isHyb = mode === 'hybrid';
+
+      setVis(BASE_LAYER_IDS.satellite, isSat || isHyb);
+      setVis(BASE_LAYER_IDS.terrain, isTer);
+      setVis(BASE_LAYER_IDS.terrainHillshade, isTer);
+      setVis(BASE_LAYER_IDS.hybridTransport, isHyb);
+      setVis(BASE_LAYER_IDS.hybridBoundaries, isHyb);
+      setVis(BASE_LAYER_IDS.hybridCartoLabels, isHyb);
 
       if (map.getLayer('background-base')) {
-        map.setPaintProperty('background-base', 'background-color', dark ? '#0a0a0c' : '#e8ecf0');
+        map.setPaintProperty('background-base', 'background-color', dark ? '#09090b' : '#dfe4ea');
       }
       if (map.getLayer('route-line-casing')) {
         map.setPaintProperty(
           'route-line-casing',
           'line-color',
-          dark || mode === 'satellite' || mode === 'hybrid' ? '#000000' : '#ffffff'
+          isTer ? '#ffffff' : '#000000'
         );
         map.setPaintProperty(
           'route-line-casing',
           'line-opacity',
-          dark || mode === 'satellite' || mode === 'hybrid' ? 0.55 : 0.78
+          isTer ? 0.85 : 0.62
         );
       }
+
+      map.triggerRepaint();
     },
     []
   );
@@ -800,23 +823,44 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       const lat = e.lngLat.lat;
       const lng = e.lngLat.lng;
       const tempLabel = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-      setDestination({ lat, lng, label: tempLabel });
-      skipNextSearchRef.current = true;
-      setSearchQuery(tempLabel);
-      setDropdownOpen(false);
+      const target = activeFieldRef.current;
 
-      const resolved = await reverseGeocodeFree(lat, lng, languageCode);
-      setDestination((prev) =>
-        prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
-          ? { ...prev, label: resolved }
-          : prev
-      );
-      setSearchQuery((prev) => (prev === tempLabel ? resolved : prev));
+      setDropdownField(null);
+      setPanelCollapsed(false);
+
+      if (target === 'from') {
+        skipNextFromSearchRef.current = true;
+        setUseGpsForOrigin(false);
+        setFromPoint({ lat, lng, label: tempLabel });
+        setFromQuery(tempLabel);
+
+        const resolved = await reverseGeocodeFree(lat, lng, languageCode);
+        setFromPoint((prev) =>
+          prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
+            ? { ...prev, label: resolved }
+            : prev
+        );
+        setFromQuery((prev) => (prev === tempLabel ? resolved : prev));
+      } else {
+        skipNextToSearchRef.current = true;
+        setToPoint({ lat, lng, label: tempLabel });
+        setToQuery(tempLabel);
+
+        const resolved = await reverseGeocodeFree(lat, lng, languageCode);
+        setToPoint((prev) =>
+          prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
+            ? { ...prev, label: resolved }
+            : prev
+        );
+        setToQuery((prev) => (prev === tempLabel ? resolved : prev));
+      }
     });
 
     return () => {
       userMarkerRef.current?.remove();
       userMarkerRef.current = null;
+      originMarkerRef.current?.remove();
+      originMarkerRef.current = null;
       destMarkerRef.current?.remove();
       destMarkerRef.current = null;
       map.remove();
@@ -825,14 +869,14 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     };
   }, [isOnline, applyLayerVisibility, languageCode]);
 
-  // Synchronize layer visibility on Mode or Light/Dark switch (camera/zoom/pitch/3D untouched)
+  // Synchronize layer visibility on Mode or Light/Dark switch (preserves camera & 3D state)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     applyLayerVisibility(map, mapMode, isDark);
   }, [mapMode, isDark, mapReady, applyLayerVisibility]);
 
-  // Independent 3D Mode Toggle (works in Normal, Satellite, Terrain, AND Hybrid!)
+  // Independent 3D Mode Toggle (works in Satellite, Terrain, and Hybrid)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -861,68 +905,138 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     }
   }, [is3D, mapReady]);
 
-  // Real User GPS Tracking via watchPosition
-  const startGpsWatch = useCallback(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatus('error');
-      return;
-    }
+  // Accept higher-accuracy GPS fixes without letting coarse cell/Wi-Fi jumps degrade accuracy
+  const applyGpsFix = useCallback((pos: GeolocationPosition, recenterIfFirst = true) => {
+    const next: Coordinates = {
+      lat: pos.coords.latitude,
+      lng: pos.coords.longitude,
+      accuracy: pos.coords.accuracy,
+      timestamp: Date.now(),
+    };
 
-    if (watchIdRef.current !== null) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
+    const current = userGpsRef.current;
+    const isStale = !current?.timestamp || Date.now() - current.timestamp > 30000;
+    const currAcc = current?.accuracy ?? Infinity;
+    const nextAcc = next.accuracy ?? Infinity;
 
-    setGpsStatus('locating');
-    setGpsBannerDismissed(false);
+    if (!current || isStale || nextAcc <= currAcc * 1.4 || nextAcc <= 60) {
+      userGpsRef.current = next;
+      setUserGps(next);
+      setGpsStatus('active');
+      setGpsBannerDismissed(true);
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
-      (pos) => {
-        const next: Coordinates = {
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        };
-        setUserGps(next);
-        setGpsStatus('active');
-
-        const map = mapRef.current;
-        if (map && !hasCenteredOnGpsRef.current) {
-          hasCenteredOnGpsRef.current = true;
-          map.flyTo({
-            center: [next.lng, next.lat],
-            zoom: 14,
-            pitch: is3DRef.current ? 60 : 0,
-            bearing: is3DRef.current ? -15 : 0,
-            duration: 1100,
-          });
-        }
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsStatus('denied');
-        } else {
-          setGpsStatus('error');
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 5000,
-        timeout: 15000,
+      const map = mapRef.current;
+      if (map && recenterIfFirst && !hasCenteredOnGpsRef.current) {
+        hasCenteredOnGpsRef.current = true;
+        map.flyTo({
+          center: [next.lng, next.lat],
+          zoom: 15,
+          pitch: is3DRef.current ? 60 : 0,
+          bearing: is3DRef.current ? -15 : 0,
+          duration: 1100,
+        });
       }
-    );
+    }
   }, []);
 
+  // Request high-accuracy GPS (called both on mount & explicitly via user click)
+  const requestGpsLocation = useCallback(
+    (forceRecenter = false) => {
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsStatus('error');
+        return;
+      }
+
+      if (forceRecenter) {
+        hasCenteredOnGpsRef.current = false;
+      }
+
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+
+      setGpsStatus('locating');
+      setGpsBannerDismissed(false);
+
+      // Immediate high-accuracy one-shot request to trigger prompt cleanly
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          applyGpsFix(pos, true);
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            setGpsStatus('denied');
+          } else if (!userGpsRef.current) {
+            setGpsStatus('error');
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 12000,
+          maximumAge: 0,
+        }
+      );
+
+      // Continuous live GPS watch for movement & accuracy refinement
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => applyGpsFix(pos, true),
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            setGpsStatus('denied');
+          } else if (!userGpsRef.current) {
+            setGpsStatus('error');
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 20000,
+          maximumAge: 2000,
+        }
+      );
+    },
+    [applyGpsFix]
+  );
+
+  // Check geolocation permission state on mount; prompt cleanly if needed
   useEffect(() => {
     if (!isOnline) return;
-    startGpsWatch();
+    let cancelled = false;
+
+    const init = async () => {
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        try {
+          const perm = await navigator.permissions.query({
+            name: 'geolocation' as PermissionName,
+          });
+          if (cancelled) return;
+          if (perm.state === 'denied') {
+            setGpsStatus('denied');
+            setGpsBannerDismissed(false);
+            return;
+          }
+          if (perm.state === 'prompt') {
+            setGpsStatus('prompt');
+          }
+        } catch {
+          // Permissions API unavailable (e.g. older iOS Safari) — proceed directly
+        }
+      }
+      if (!cancelled) {
+        requestGpsLocation(false);
+      }
+    };
+
+    void init();
+
     return () => {
+      cancelled = true;
       if (watchIdRef.current !== null && navigator.geolocation) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
       }
     };
-  }, [isOnline, startGpsWatch]);
+  }, [isOnline, requestGpsLocation]);
 
   // Update pulsing live GPS marker & accuracy radius circle
   useEffect(() => {
@@ -945,18 +1059,41 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       src.setData({
         type: 'FeatureCollection',
         features: [
-          createCirclePolygon(userGps.lng, userGps.lat, userGps.accuracy ?? 45),
+          createCirclePolygon(userGps.lng, userGps.lat, userGps.accuracy ?? 40),
         ],
       });
     }
   }, [userGps, mapReady]);
+
+  // Update manual origin marker when user sets a custom From location
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    if (useGpsForOrigin || !fromPoint) {
+      originMarkerRef.current?.remove();
+      originMarkerRef.current = null;
+      return;
+    }
+
+    if (!originMarkerRef.current) {
+      originMarkerRef.current = new Marker({
+        element: createOriginPinElement(),
+        anchor: 'center',
+      })
+        .setLngLat([fromPoint.lng, fromPoint.lat])
+        .addTo(map);
+    } else {
+      originMarkerRef.current.setLngLat([fromPoint.lng, fromPoint.lat]);
+    }
+  }, [useGpsForOrigin, fromPoint, mapReady]);
 
   // Update destination pin marker
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    if (!destination) {
+    if (!toPoint) {
       destMarkerRef.current?.remove();
       destMarkerRef.current = null;
       return;
@@ -967,22 +1104,34 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         element: createDestinationPinElement(),
         anchor: 'bottom',
       })
-        .setLngLat([destination.lng, destination.lat])
+        .setLngLat([toPoint.lng, toPoint.lat])
         .addTo(map);
     } else {
-      destMarkerRef.current.setLngLat([destination.lng, destination.lat]);
+      destMarkerRef.current.setLngLat([toPoint.lng, toPoint.lat]);
     }
-  }, [destination, mapReady]);
+  }, [toPoint, mapReady]);
 
-  // Effective route origin: always prefer real GPS `[lon, lat]`, fallback cleanly to Cairo
-  const effectiveOrigin: Coordinates = useMemo(
-    () =>
-      userGps ?? {
-        lat: DEFAULT_FALLBACK_CENTER[1],
-        lng: DEFAULT_FALLBACK_CENTER[0],
-      },
-    [userGps]
-  );
+  // Effective route origin: manual From point -> else live GPS -> else Cairo fallback
+  const effectiveOrigin: Coordinates = useMemo(() => {
+    if (!useGpsForOrigin && fromPoint) {
+      return { lat: fromPoint.lat, lng: fromPoint.lng };
+    }
+    if (userGps) {
+      return userGps;
+    }
+    return {
+      lat: DEFAULT_FALLBACK_CENTER[1],
+      lng: DEFAULT_FALLBACK_CENTER[0],
+    };
+  }, [useGpsForOrigin, fromPoint, userGps]);
+
+  const effectiveOriginLabel = useMemo(() => {
+    if (!useGpsForOrigin && fromPoint) return fromPoint.label;
+    if (userGps) return `My Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`;
+    return 'Cairo Center (Fallback)';
+  }, [useGpsForOrigin, fromPoint, userGps]);
+
+  const isGpsOrigin = useGpsForOrigin && Boolean(userGps);
 
   // Calculate live route via free OSRM API whenever origin or destination updates
   useEffect(() => {
@@ -991,7 +1140,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
 
     const src = map.getSource('route-source') as GeoJSONSource | undefined;
 
-    if (!destination) {
+    if (!toPoint) {
       src?.setData({ type: 'FeatureCollection', features: [] });
       setRouteData(null);
       setRouteError(null);
@@ -1003,7 +1152,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     setRouteLoading(true);
     setRouteError(null);
 
-    fetchOsrmRoute(effectiveOrigin, destination, controller.signal)
+    fetchOsrmRoute(effectiveOrigin, toPoint, controller.signal)
       .then((route) => {
         if (controller.signal.aborted) return;
         setRouteData(route);
@@ -1026,7 +1175,6 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
           ],
         });
 
-        // Fit map neatly to show both user GPS origin and destination route
         if (route.coordinates.length >= 2) {
           const bounds = new LngLatBounds(
             route.coordinates[0] as LngLatLike,
@@ -1036,38 +1184,43 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
             bounds.extend(pt as LngLatLike);
           }
           mapRef.current?.fitBounds(bounds, {
-            padding: { top: 130, right: 64, bottom: 230, left: 64 },
+            padding: { top: 185, right: 64, bottom: 260, left: 64 },
             pitch: is3DRef.current ? 60 : 0,
             bearing: is3DRef.current ? -15 : 0,
             maxZoom: 16,
-            duration: 1000,
+            duration: 950,
           });
         }
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setRouteLoading(false);
-        setRouteError('Could not calculate driving route right now.');
+        setRouteError('Could not calculate route right now.');
       });
 
     return () => controller.abort();
   }, [
     effectiveOrigin.lat,
     effectiveOrigin.lng,
-    destination?.lat,
-    destination?.lng,
+    toPoint?.lat,
+    toPoint?.lng,
     mapReady,
   ]);
 
-  // Debounced (300ms) real location search via Photon (fallback: Nominatim Egypt)
+  // Debounced (300ms) Photon + Nominatim search for active field (From or To)
+  const activeQuery = dropdownField === 'from' ? fromQuery : dropdownField === 'to' ? toQuery : '';
   useEffect(() => {
-    if (!isOnline) return;
-    if (skipNextSearchRef.current) {
-      skipNextSearchRef.current = false;
+    if (!isOnline || !dropdownField) return;
+    if (dropdownField === 'from' && skipNextFromSearchRef.current) {
+      skipNextFromSearchRef.current = false;
+      return;
+    }
+    if (dropdownField === 'to' && skipNextToSearchRef.current) {
+      skipNextToSearchRef.current = false;
       return;
     }
 
-    const q = searchQuery.trim();
+    const q = activeQuery.trim();
     if (q.length < 2) {
       setSuggestions([]);
       setSearchLoading(false);
@@ -1082,7 +1235,6 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
           if (controller.signal.aborted) return;
           setSuggestions(results);
           setSearchLoading(false);
-          setDropdownOpen(true);
         })
         .catch((err: unknown) => {
           if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -1095,13 +1247,13 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [searchQuery, effectiveOrigin.lat, effectiveOrigin.lng, isOnline]);
+  }, [activeQuery, dropdownField, effectiveOrigin.lat, effectiveOrigin.lng, isOnline]);
 
   // Close search dropdown when clicking outside
   useEffect(() => {
     const onPointerDown = (e: MouseEvent) => {
       if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
+        setDropdownField(null);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -1109,17 +1261,31 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
   }, []);
 
   const handleSelectSuggestion = (item: PlaceSuggestion) => {
-    skipNextSearchRef.current = true;
-    setSearchQuery(item.name);
+    const field = dropdownField ?? activeField;
     setSuggestions([]);
-    setDropdownOpen(false);
-    setDestination({
-      lat: item.lat,
-      lng: item.lng,
-      label: item.name,
-      subtitle: item.subtitle,
-    });
+    setDropdownField(null);
     setPanelCollapsed(false);
+
+    if (field === 'from') {
+      skipNextFromSearchRef.current = true;
+      setUseGpsForOrigin(false);
+      setFromQuery(item.name);
+      setFromPoint({
+        lat: item.lat,
+        lng: item.lng,
+        label: item.name,
+        subtitle: item.subtitle,
+      });
+    } else {
+      skipNextToSearchRef.current = true;
+      setToQuery(item.name);
+      setToPoint({
+        lat: item.lat,
+        lng: item.lng,
+        label: item.name,
+        subtitle: item.subtitle,
+      });
+    }
 
     const map = mapRef.current;
     if (map) {
@@ -1128,14 +1294,69 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         zoom: Math.max(map.getZoom(), 14),
         pitch: is3DRef.current ? 60 : 0,
         bearing: is3DRef.current ? -15 : 0,
-        duration: 1050,
+        duration: 1000,
       });
     }
   };
 
+  const handleUseGpsOrigin = () => {
+    skipNextFromSearchRef.current = true;
+    setUseGpsForOrigin(true);
+    setFromPoint(null);
+    setFromQuery('');
+    setDropdownField(null);
+    if (!userGps) {
+      requestGpsLocation(true);
+    } else {
+      mapRef.current?.flyTo({
+        center: [userGps.lng, userGps.lat],
+        zoom: 15,
+        pitch: is3D ? 60 : 0,
+        bearing: is3D ? -15 : 0,
+        duration: 850,
+      });
+    }
+  };
+
+  const handleSwapEndpoints = () => {
+    const prevFrom: PlacePoint | null =
+      !useGpsForOrigin && fromPoint
+        ? fromPoint
+        : userGps
+          ? {
+              lat: userGps.lat,
+              lng: userGps.lng,
+              label: `My Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`,
+            }
+          : null;
+    const prevTo = toPoint;
+
+    skipNextFromSearchRef.current = true;
+    skipNextToSearchRef.current = true;
+
+    if (prevTo) {
+      setUseGpsForOrigin(false);
+      setFromPoint(prevTo);
+      setFromQuery(prevTo.label);
+    } else {
+      setUseGpsForOrigin(true);
+      setFromPoint(null);
+      setFromQuery('');
+    }
+
+    if (prevFrom) {
+      setToPoint(prevFrom);
+      setToQuery(prevFrom.label);
+    } else {
+      setToPoint(null);
+      setToQuery('');
+    }
+    setDropdownField(null);
+  };
+
   const handleRecenterGps = () => {
     if (!userGps) {
-      startGpsWatch();
+      requestGpsLocation(true);
       return;
     }
     mapRef.current?.flyTo({
@@ -1156,44 +1377,43 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     });
   };
 
-  const handleClearDestination = () => {
-    setDestination(null);
-    setSearchQuery('');
+  const handleClearFrom = () => {
+    skipNextFromSearchRef.current = true;
+    setFromQuery('');
+    setFromPoint(null);
+    setUseGpsForOrigin(true);
     setSuggestions([]);
-    setDropdownOpen(false);
+  };
+
+  const handleClearTo = () => {
+    skipNextToSearchRef.current = true;
+    setToQuery('');
+    setToPoint(null);
+    setSuggestions([]);
     setRouteData(null);
     setRouteError(null);
   };
 
-  const activeTier =
-    RABBIT_MOBILITY_TIERS.find((t) => t.id === selectedTier) ??
-    RABBIT_MOBILITY_TIERS[0];
+  const activeReceipt: TripReceiptData | null = useMemo(() => {
+    if (!toPoint || !routeData) return null;
+    return computeTripReceipt({
+      fromLabel: effectiveOriginLabel,
+      toLabel: toPoint.label,
+      distanceMeters: routeData.distanceMeters,
+      osrmDurationSeconds: routeData.durationSeconds,
+      selectedTier,
+      isGpsOrigin,
+      isApproxRoute: Boolean(routeData.isFallbackStraightLine),
+    });
+  }, [toPoint, routeData, effectiveOriginLabel, selectedTier, isGpsOrigin]);
 
-  const estimatedCostEgp = routeData
-    ? calculateCostEgp(routeData.durationSeconds, activeTier.ratePerMin)
-    : null;
-
-  const handleAskRabbitAI = () => {
-    if (!destination || !routeData || estimatedCostEgp === null) return;
-    const originText = userGps
-      ? `My live GPS (${userGps.lat.toFixed(5)}, ${userGps.lng.toFixed(5)})`
-      : `Cairo center fallback (${DEFAULT_FALLBACK_CENTER[1]}, ${DEFAULT_FALLBACK_CENTER[0]})`;
-
-    const prompt = [
-      'Rabbit Mobility Trip Estimate:',
-      `- Pickup: ${originText}`,
-      `- Destination: ${destination.label}${destination.subtitle ? ` (${destination.subtitle})` : ''}`,
-      `- Distance: ${formatDistanceKm(routeData.distanceMeters)}`,
-      `- Estimated travel time: ${formatDurationMinutes(routeData.durationSeconds)}${
-        routeData.isFallbackStraightLine ? ' (approximate road estimate)' : ' (OSRM route)'
-      }`,
-      `- Selected tier: ${activeTier.name} (${activeTier.ratePerMin} EGP/min)`,
-      `- Estimated cost: ${estimatedCostEgp.toFixed(2)} EGP`,
-      '',
-      'Please summarize this trip, compare Standard (3 EGP/min), Pro (3.35 EGP/min), and Ultra (3.95 EGP/min), and suggest quick travel tips.',
-    ].join('\n');
-    onSendTripToAI(prompt);
+  const handleSendRouteReceipt = () => {
+    if (!activeReceipt) return;
+    onSendTripToAI(buildReceiptPromptForAI(activeReceipt), activeReceipt);
   };
+
+  const activeModeBadge =
+    MAP_MODES.find((m) => m.id === mapMode)?.badge ?? 'Hybrid + Roads';
 
   if (!isOnline) {
     return <OfflineTripCalculator onBackToChat={onBackToChat} />;
@@ -1204,44 +1424,143 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       {/* Full-Bleed MapLibre GL JS Canvas */}
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top Floating Search Bar + Mode Switcher Pill + Standalone 3D Toggle */}
+      {/* Top Floating Dual From/To Route Card + 3-Mode Switcher + 3D Toggle */}
       <div className="pointer-events-none absolute top-14 left-3 right-3 z-20 flex flex-col gap-2 items-stretch sm:items-start">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full">
-          {/* Real Location Search with Live Autocomplete Dropdown */}
-          <div ref={searchBoxRef} className="pointer-events-auto relative w-full sm:w-[320px] md:w-[356px]">
-            <div className="flex items-center gap-2 rounded-2xl liquid-glass-strong px-3 min-h-[40px] shadow-lg">
-              <Search className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => {
-                  if (suggestions.length > 0) setDropdownOpen(true);
-                }}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setDropdownOpen(true);
-                }}
-                placeholder="Search places, streets, neighborhoods..."
-                aria-label="Search real location"
-                className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
-              />
-              {searchLoading && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400 shrink-0" />
-              )}
-              {(searchQuery || destination) && !searchLoading && (
-                <button
-                  type="button"
-                  onClick={handleClearDestination}
-                  aria-label="Clear search"
-                  className="text-neutral-400 hover:text-neutral-800 dark:hover:text-white shrink-0"
+        <div className="flex flex-col md:flex-row md:items-start gap-2 w-full">
+          {/* Dual From / To Search Panel */}
+          <div
+            ref={searchBoxRef}
+            className="pointer-events-auto relative w-full sm:w-[350px] md:w-[372px] rounded-2xl liquid-glass-strong p-2 shadow-xl"
+          >
+            <div className="flex items-stretch gap-1.5">
+              {/* Vertical Route Indicator Dots */}
+              <div className="flex flex-col items-center justify-center py-2.5 pl-1 shrink-0">
+                <span className="w-2.5 h-2.5 rounded-full bg-teal-500 ring-2 ring-teal-500/25" />
+                <span className="w-[1.5px] flex-1 my-1 border-l border-dashed border-neutral-400/70" />
+                <span className="w-2.5 h-2.5 rounded-full bg-purple-500 ring-2 ring-purple-500/25" />
+              </div>
+
+              {/* Dual Inputs */}
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                {/* FROM Input */}
+                <div
+                  className={`flex items-center gap-1.5 rounded-xl px-2.5 min-h-[34px] transition-colors ${
+                    activeField === 'from'
+                      ? 'bg-black/[0.08] dark:bg-white/[0.12]'
+                      : 'bg-black/[0.04] dark:bg-white/[0.06]'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400 w-9 shrink-0">
+                    From:
+                  </span>
+                  <input
+                    type="text"
+                    value={useGpsForOrigin && !fromQuery ? '' : fromQuery}
+                    onFocus={() => {
+                      setActiveField('from');
+                      setDropdownField('from');
+                    }}
+                    onChange={(e) => {
+                      setActiveField('from');
+                      setDropdownField('from');
+                      setUseGpsForOrigin(false);
+                      setFromQuery(e.target.value);
+                    }}
+                    placeholder={
+                      userGps
+                        ? `My Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`
+                        : 'Choose start or use GPS'
+                    }
+                    aria-label="Starting location (From)"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
+                  />
+                  {searchLoading && dropdownField === 'from' && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400 shrink-0" />
+                  )}
+                  {(fromQuery || (!useGpsForOrigin && fromPoint)) && (
+                    <button
+                      type="button"
+                      onClick={handleClearFrom}
+                      aria-label="Clear starting point"
+                      className="text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleUseGpsOrigin}
+                    title="Use my real GPS location"
+                    aria-label="Use my real GPS location"
+                    className={`spring-tap px-1.5 py-0.5 rounded-lg text-[10px] font-semibold inline-flex items-center gap-0.5 shrink-0 ${
+                      isGpsOrigin
+                        ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300'
+                        : 'bg-black/[0.06] dark:bg-white/[0.10] text-neutral-700 dark:text-neutral-200 hover:opacity-85'
+                    }`}
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    <span>GPS</span>
+                  </button>
+                </div>
+
+                {/* TO Input */}
+                <div
+                  className={`flex items-center gap-1.5 rounded-xl px-2.5 min-h-[34px] transition-colors ${
+                    activeField === 'to'
+                      ? 'bg-black/[0.08] dark:bg-white/[0.12]'
+                      : 'bg-black/[0.04] dark:bg-white/[0.06]'
+                  }`}
+                >
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400 w-9 shrink-0">
+                    To:
+                  </span>
+                  <input
+                    type="text"
+                    value={toQuery}
+                    onFocus={() => {
+                      setActiveField('to');
+                      setDropdownField('to');
+                    }}
+                    onChange={(e) => {
+                      setActiveField('to');
+                      setDropdownField('to');
+                      setToQuery(e.target.value);
+                    }}
+                    placeholder="Where are you riding to?"
+                    aria-label="Destination location (To)"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
+                  />
+                  {searchLoading && dropdownField === 'to' && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-neutral-400 shrink-0" />
+                  )}
+                  {(toQuery || toPoint) && (
+                    <button
+                      type="button"
+                      onClick={handleClearTo}
+                      aria-label="Clear destination"
+                      className="text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Swap From / To Button */}
+              <button
+                type="button"
+                onClick={handleSwapEndpoints}
+                title="Swap From and To"
+                aria-label="Swap From and To"
+                className="spring-tap w-8 self-center min-h-[52px] rounded-xl bg-black/[0.05] dark:bg-white/[0.08] hover:bg-black/[0.10] dark:hover:bg-white/[0.14] flex items-center justify-center text-neutral-700 dark:text-neutral-200 shrink-0"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5" />
+              </button>
             </div>
 
-            {dropdownOpen && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl liquid-glass-strong overflow-hidden max-h-64 overflow-y-auto shadow-2xl">
+            {/* Live Autocomplete Dropdown */}
+            {dropdownField && suggestions.length > 0 && (
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl liquid-glass-strong overflow-hidden max-h-60 overflow-y-auto shadow-2xl">
                 {suggestions.map((item) => (
                   <button
                     key={item.id}
@@ -1249,7 +1568,11 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                     onClick={() => handleSelectSuggestion(item)}
                     className="w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.10] border-b border-black/[0.05] dark:border-white/[0.06] last:border-none"
                   >
-                    <MapPin className="w-3.5 h-3.5 text-purple-500 mt-0.5 shrink-0" />
+                    <MapPin
+                      className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
+                        dropdownField === 'from' ? 'text-teal-500' : 'text-purple-500'
+                      }`}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
@@ -1271,8 +1594,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
             )}
           </div>
 
-          {/* 4-Mode Switcher Pill + Independent Standalone 3D Toggle */}
-          <div className="pointer-events-auto flex items-center gap-1.5 self-start max-w-full">
+          {/* 3-Mode Switcher Pill (Satellite / Terrain / Hybrid) + Independent 3D Toggle */}
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 self-start max-w-full">
             <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl liquid-glass-strong shadow-lg max-w-full overflow-x-auto">
               {MAP_MODES.map((mode) => {
                 const active = mapMode === mode.id;
@@ -1281,9 +1604,10 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                     key={mode.id}
                     type="button"
                     onClick={() => setMapMode(mode.id)}
-                    className={`spring-tap min-h-[28px] px-2.5 rounded-xl text-[11px] font-medium whitespace-nowrap ${
+                    aria-pressed={active}
+                    className={`spring-tap min-h-[28px] px-3 rounded-xl text-[11px] font-semibold whitespace-nowrap transition-colors ${
                       active
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black shadow-sm'
                         : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/10'
                     }`}
                   >
@@ -1307,35 +1631,43 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               <Box className="w-3.5 h-3.5" />
               <span>3D</span>
             </button>
+
+            <span className="hidden sm:inline-flex items-center px-2.5 min-h-[28px] rounded-xl liquid-glass text-[10px] font-medium text-neutral-800 dark:text-neutral-200 shadow-sm">
+              {activeModeBadge}
+              {is3D ? ' · 3D' : ''}
+            </span>
           </div>
         </div>
 
-        {/* GPS Permission Denied / Unavailable Notice Banner */}
-        {(gpsStatus === 'denied' || gpsStatus === 'error') && !gpsBannerDismissed && (
-          <div className="pointer-events-auto self-start max-w-md px-3 py-1.5 rounded-xl liquid-glass-strong text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2 shadow-md">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-            <span>
-              {gpsStatus === 'denied'
-                ? 'Enable GPS for exact distance & ETA from your live location. Using Cairo fallback.'
-                : 'GPS unavailable right now. Using Cairo fallback.'}
-            </span>
-            <button
-              type="button"
-              onClick={startGpsWatch}
-              className="font-semibold underline whitespace-nowrap shrink-0"
-            >
-              Retry
-            </button>
-            <button
-              type="button"
-              onClick={() => setGpsBannerDismissed(true)}
-              aria-label="Dismiss GPS notice"
-              className="opacity-70 hover:opacity-100 shrink-0"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          </div>
-        )}
+        {/* Prominent GPS Prompt / Permission Denied / Error Notice */}
+        {(gpsStatus === 'prompt' || gpsStatus === 'denied' || gpsStatus === 'error') &&
+          !gpsBannerDismissed && (
+            <div className="pointer-events-auto self-start max-w-md px-3 py-2 rounded-xl liquid-glass-strong text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2 shadow-lg">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span className="leading-snug">
+                {gpsStatus === 'denied'
+                  ? 'Location permission is blocked. Enable location in browser/app settings, then tap Enable GPS.'
+                  : gpsStatus === 'prompt'
+                    ? 'Allow location access to pin your exact GPS position for accurate fare & battery calculations.'
+                    : 'Waiting for accurate GPS fix. Tap Retry to refresh your location.'}
+              </span>
+              <button
+                type="button"
+                onClick={() => requestGpsLocation(true)}
+                className="spring-tap px-2 py-1 rounded-lg bg-amber-500 text-black font-semibold text-[10px] whitespace-nowrap shrink-0"
+              >
+                {gpsStatus === 'error' ? 'Retry' : 'Enable GPS'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setGpsBannerDismissed(true)}
+                aria-label="Dismiss GPS notice"
+                className="opacity-70 hover:opacity-100 shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
       </div>
 
       {/* Right Side Floating Controls: My Location, 3D Rotate, Zoom */}
@@ -1343,7 +1675,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         <button
           type="button"
           onClick={handleRecenterGps}
-          title="My Location"
+          title="My Location (Live GPS)"
           aria-label="My Location"
           className={`spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center shadow-lg ${
             gpsStatus === 'active'
@@ -1390,8 +1722,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         </div>
       </div>
 
-      {/* Bottom Floating Compact Trip & Cost Summary Card */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[356px] z-20 pb-safe">
+      {/* Bottom Floating Compact Trip, Battery & Receipt Card */}
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[372px] z-20 pb-safe">
         <div className="pointer-events-auto rounded-2xl liquid-glass-strong p-3 space-y-2.5 shadow-2xl">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -1400,7 +1732,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                  {destination ? destination.label : 'Rabbit Mobility Live Map'}
+                  {toPoint ? toPoint.label : 'Rabbit Mobility Live Map'}
                 </div>
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate flex items-center gap-1.5">
                   <span
@@ -1416,8 +1748,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                     {gpsStatus === 'active' && userGps
                       ? `Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`
                       : gpsStatus === 'locating'
-                        ? 'Acquiring live GPS...'
-                        : 'Fallback origin: Cairo'}
+                        ? 'Acquiring high-accuracy GPS...'
+                        : 'Tap GPS to use live location'}
                   </span>
                 </div>
               </div>
@@ -1439,12 +1771,16 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
 
           {!panelCollapsed && (
             <>
-              {/* Rabbit Mobility Tiers */}
+              {/* Rabbit Mobility Tiers with Logical Cost & Battery Preview */}
               <div className="grid grid-cols-3 gap-1.5">
                 {RABBIT_MOBILITY_TIERS.map((tier) => {
                   const active = selectedTier === tier.id;
-                  const tierCost = routeData
-                    ? calculateCostEgp(routeData.durationSeconds, tier.ratePerMin)
+                  const breakdown = routeData
+                    ? computeTierBreakdown(
+                        tier.id,
+                        routeData.distanceMeters,
+                        routeData.durationSeconds
+                      )
                     : null;
                   return (
                     <button
@@ -1457,8 +1793,13 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                           : 'bg-black/[0.05] dark:bg-white/[0.06] text-neutral-800 dark:text-neutral-200 hover:bg-black/[0.09] dark:hover:bg-white/[0.10]'
                       }`}
                     >
-                      <div className="text-[11px] font-semibold leading-tight">
-                        {tier.name}
+                      <div className="text-[11px] font-semibold leading-tight flex items-center justify-between gap-1">
+                        <span>{tier.name}</span>
+                        {breakdown && (
+                          <span className="text-[9px] font-mono-code opacity-75">
+                            -{Math.round(breakdown.batteryUsedPct)}%
+                          </span>
+                        )}
                       </div>
                       <div
                         className={`text-[10px] font-mono-code ${
@@ -1469,9 +1810,9 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       >
                         {tier.ratePerMin} EGP/m
                       </div>
-                      {tierCost !== null && (
+                      {breakdown && (
                         <div className="text-[10px] font-semibold mt-0.5">
-                          {tierCost.toFixed(1)} EGP
+                          {breakdown.costEgp.toFixed(1)} EGP
                         </div>
                       )}
                     </button>
@@ -1482,7 +1823,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               {routeLoading && (
                 <div className="px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
-                  <span>Calculating route from your GPS location...</span>
+                  <span>Calculating route, fare &amp; battery consumption...</span>
                 </div>
               )}
 
@@ -1493,31 +1834,35 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                 </div>
               )}
 
-              {routeData && estimatedCostEgp !== null && !routeLoading && (
+              {activeReceipt && !routeLoading && (
                 <div className="p-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-3 text-[11px] text-neutral-800 dark:text-neutral-200">
-                      <span className="inline-flex items-center gap-1 font-semibold">
-                        <RouteIcon className="w-3.5 h-3.5 text-purple-500" />
-                        {formatDistanceKm(routeData.distanceMeters)}
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-semibold">
-                        <Clock className="w-3.5 h-3.5 text-teal-500" />
-                        {formatDurationMinutes(routeData.durationSeconds)}
-                      </span>
-                    </div>
-                    <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                      {routeData.isFallbackStraightLine ? 'Est. route' : 'OSRM route'}
+                  {/* Distance, ETA, Battery row */}
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-800 dark:text-neutral-200 flex-wrap">
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <RouteIcon className="w-3.5 h-3.5 text-purple-500" />
+                      {activeReceipt.distanceKm.toFixed(2)} km
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Clock className="w-3.5 h-3.5 text-teal-500" />
+                      {activeReceipt.durationMinutes} min
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <BatteryCharging className="w-3.5 h-3.5 text-emerald-500" />
+                      -{activeReceipt.batteryUsedPct.toFixed(1)}% ({activeReceipt.energyWh.toFixed(0)} Wh)
                     </span>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2">
+                  {/* Cost & Send Stylized Receipt Button */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
                     <div>
-                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                        Rabbit {activeTier.name} Estimate
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
+                        <span>Rabbit {activeReceipt.tierName}</span>
+                        {activeReceipt.roundTripSafe && (
+                          <ShieldCheck className="w-3 h-3 text-emerald-500" />
+                        )}
                       </div>
                       <div className="font-display text-lg font-semibold leading-tight text-neutral-950 dark:text-white">
-                        {estimatedCostEgp.toFixed(2)}{' '}
+                        {activeReceipt.costEgp.toFixed(2)}{' '}
                         <span className="text-[11px] font-normal text-neutral-500 dark:text-neutral-400">
                           EGP
                         </span>
@@ -1526,19 +1871,19 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
 
                     <button
                       type="button"
-                      onClick={handleAskRabbitAI}
-                      className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold flex items-center gap-1.5 hover:opacity-90"
+                      onClick={handleSendRouteReceipt}
+                      className="spring-tap min-h-[34px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black text-[11px] font-semibold flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                     >
-                      <Send className="w-3 h-3" />
-                      <span>Ask Rabbit AI</span>
+                      <ReceiptText className="w-3.5 h-3.5" />
+                      <span>Send Route &amp; Receipt</span>
                     </button>
                   </div>
                 </div>
               )}
 
-              {!destination && !routeLoading && (
+              {!toPoint && !routeLoading && (
                 <div className="text-[10px] text-neutral-500 dark:text-neutral-400 px-0.5 leading-relaxed">
-                  Search any real place above or tap the map to drop a destination pin and get live OSRM distance, ETA, and Rabbit fare.
+                  Enter <strong className="text-neutral-700 dark:text-neutral-200">From</strong> &amp; <strong className="text-neutral-700 dark:text-neutral-200">To</strong> above, or tap anywhere on the map to set the active point ({activeField === 'from' ? 'From' : 'To'}).
                 </div>
               )}
             </>

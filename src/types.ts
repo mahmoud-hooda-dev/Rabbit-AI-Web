@@ -24,6 +24,41 @@ export interface GeneratedImageItem {
   model?: string;
 }
 
+export interface TripReceiptTierBreakdown {
+  id: RabbitTierId;
+  name: string;
+  ratePerMin: number;
+  durationMinutes: number;
+  costEgp: number;
+  costPerKm: number;
+  batteryUsedPct: number;
+  energyWh: number;
+  remainingBatteryPct: number;
+  roundTripSafe: boolean;
+}
+
+export interface TripReceiptData {
+  id: string;
+  createdAt: number;
+  fromLabel: string;
+  toLabel: string;
+  distanceKm: number;
+  durationMinutes: number;
+  tier: RabbitTierId;
+  tierName: string;
+  ratePerMin: number;
+  costEgp: number;
+  costPerKm: number;
+  batteryUsedPct: number;
+  energyWh: number;
+  remainingBatteryPct: number;
+  roundTripSafe: boolean;
+  co2SavedKg: number;
+  isGpsOrigin: boolean;
+  isApproxRoute: boolean;
+  tiers: TripReceiptTierBreakdown[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -32,6 +67,7 @@ export interface ChatMessage {
   attachments?: ChatAttachment[];
   generatedImages?: GeneratedImageItem[];
   sources?: GroundingSource[];
+  receipt?: TripReceiptData;
   isError?: boolean;
   errorCode?: 'MODEL_NOT_FOUND' | 'GENERAL';
   failedModel?: string;
@@ -54,7 +90,7 @@ export interface AuthUserProfile {
 
 export type RabbitTierId = 'standard' | 'pro' | 'ultra';
 
-export type MapModeId = 'roadmap' | 'satellite' | 'terrain' | 'hybrid';
+export type MapModeId = 'satellite' | 'terrain' | 'hybrid';
 
 export interface TripLocation {
   label: string;
