@@ -27,6 +27,7 @@ export interface GeneratedImageItem {
 export interface TripReceiptTierBreakdown {
   id: RabbitTierId;
   name: string;
+  unlockFee?: number;
   ratePerMin: number;
   durationMinutes: number;
   costEgp: number;
@@ -46,6 +47,7 @@ export interface TripReceiptData {
   durationMinutes: number;
   tier: RabbitTierId;
   tierName: string;
+  unlockFee?: number;
   ratePerMin: number;
   costEgp: number;
   costPerKm: number;

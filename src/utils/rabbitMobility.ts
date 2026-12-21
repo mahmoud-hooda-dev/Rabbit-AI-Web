@@ -8,90 +8,100 @@ import type {
 export interface RabbitVehicleSpecs {
   id: RabbitTierId;
   name: string;
+  unlockFee: number;
   ratePerMin: number;
   batteryCapacityWh: number;
   whPerKm: number;
   cruiseSpeedKmh: number;
-  maxRangeKm: number;
 }
+
+/**
+ * Unified Rabbit Mobility physics & pricing specs.
+ * All tiers share the realistic 22 km/h urban scooter speed, 15 Wh/km draw,
+ * and 360 Wh battery pack, with strictly ordered pricing:
+ * Standard (0 + 3.00/min) < Pro (0 + 3.35/min) < Ultra (0 + 3.95/min).
+ */
+export const SCOOTER_AVG_SPEED_KMH = 22;
+export const SCOOTER_WH_PER_KM = 15;
+export const SCOOTER_BATTERY_CAPACITY_WH = 360;
 
 export const RABBIT_VEHICLE_SPECS: Record<RabbitTierId, RabbitVehicleSpecs> = {
   standard: {
     id: 'standard',
     name: 'Standard',
+    unlockFee: 0,
     ratePerMin: 3,
-    batteryCapacityWh: 360,
-    whPerKm: 12.86,
-    cruiseSpeedKmh: 20,
-    maxRangeKm: 28,
+    batteryCapacityWh: SCOOTER_BATTERY_CAPACITY_WH,
+    whPerKm: SCOOTER_WH_PER_KM,
+    cruiseSpeedKmh: SCOOTER_AVG_SPEED_KMH,
   },
   pro: {
     id: 'pro',
     name: 'Pro',
+    unlockFee: 0,
     ratePerMin: 3.35,
-    batteryCapacityWh: 570,
-    whPerKm: 13.57,
-    cruiseSpeedKmh: 24,
-    maxRangeKm: 42,
+    batteryCapacityWh: SCOOTER_BATTERY_CAPACITY_WH,
+    whPerKm: SCOOTER_WH_PER_KM,
+    cruiseSpeedKmh: SCOOTER_AVG_SPEED_KMH,
   },
   ultra: {
     id: 'ultra',
     name: 'Ultra',
+    unlockFee: 0,
     ratePerMin: 3.95,
-    batteryCapacityWh: 930,
-    whPerKm: 15.5,
-    cruiseSpeedKmh: 28,
-    maxRangeKm: 60,
+    batteryCapacityWh: SCOOTER_BATTERY_CAPACITY_WH,
+    whPerKm: SCOOTER_WH_PER_KM,
+    cruiseSpeedKmh: SCOOTER_AVG_SPEED_KMH,
   },
 };
 
 const CO2_KG_PER_KM_PETROL_CAR = 0.171;
-const MIN_RIDE_MINUTES = 1;
+
+export function calculateScooterMinutes(distanceKm: number): number {
+  return Math.max(1, Math.ceil((Math.max(0, distanceKm) / SCOOTER_AVG_SPEED_KMH) * 60));
+}
+
+export function calculateScooterBattery(distanceKm: number): {
+  whUsed: number;
+  batteryDropPercent: number;
+  remainingBatteryPct: number;
+  roundTripSafe: boolean;
+} {
+  const whUsed = Math.round(Math.max(0, distanceKm) * SCOOTER_WH_PER_KM);
+  const batteryDropPercent = Number(((whUsed / SCOOTER_BATTERY_CAPACITY_WH) * 100).toFixed(1));
+  const remainingBatteryPct = Math.max(0, Number((100 - batteryDropPercent).toFixed(1)));
+  const roundTripSafe = batteryDropPercent * 2 <= 88;
+  return { whUsed, batteryDropPercent, remainingBatteryPct, roundTripSafe };
+}
 
 /**
- * Computes realistic Rabbit Mobility ride time, EGP cost, battery Wh/% usage,
- * remaining charge, round-trip viability, and CO2 savings for all 3 tiers.
+ * Computes exact Rabbit Mobility ride time (22 km/h scooter speed),
+ * battery consumption (15 Wh/km on 360 Wh pack), and strictly ordered
+ * tier pricing: totalEGP = Number((unlockFee + scooterMinutes * ratePerMin).toFixed(1)).
  */
 export function computeTierBreakdown(
   tierId: RabbitTierId,
-  distanceMeters: number,
-  osrmDurationSeconds: number,
-  elevationFactor = 1.0
+  distanceMeters: number
 ): TripReceiptTierBreakdown {
   const spec = RABBIT_VEHICLE_SPECS[tierId];
-  const distanceKm = Math.max(0.05, distanceMeters / 1000);
+  const distanceKm = Math.max(0, distanceMeters / 1000);
+  const scooterMinutes = calculateScooterMinutes(distanceKm);
 
-  // Realistic urban scooter ETA: blend road route time with tier cruise speed
-  // so highway car routes never underestimate electric scooter travel time.
-  const scooterBaseMinutes = (distanceKm / spec.cruiseSpeedKmh) * 60 + 0.8;
-  const roadMinutes = osrmDurationSeconds > 0 ? osrmDurationSeconds / 60 : scooterBaseMinutes;
-  const logicalMinutes = Math.max(
-    MIN_RIDE_MINUTES,
-    Math.round(scooterBaseMinutes * 0.65 + roadMinutes * 0.35)
-  );
-
-  const costEgp = Number((logicalMinutes * spec.ratePerMin).toFixed(2));
-  const costPerKm = Number((costEgp / Math.max(0.2, distanceKm)).toFixed(2));
-
-  // Battery consumption physics: Wh/km * elevation factor (mild climb/stop-go factor)
-  const stopAndGoMultiplier = distanceKm < 3 ? 1.08 : 1.0;
-  const energyWh = Number(
-    (distanceKm * spec.whPerKm * elevationFactor * stopAndGoMultiplier).toFixed(1)
-  );
-  const rawPct = (energyWh / spec.batteryCapacityWh) * 100;
-  const batteryUsedPct = Math.min(100, Number(Math.max(1, rawPct).toFixed(1)));
-  const remainingBatteryPct = Math.max(0, Number((100 - batteryUsedPct).toFixed(1)));
-  const roundTripSafe = batteryUsedPct * 2 <= 88;
+  const costEgp = Number((spec.unlockFee + scooterMinutes * spec.ratePerMin).toFixed(1));
+  const costPerKm = Number((costEgp / Math.max(0.1, distanceKm)).toFixed(2));
+  const { whUsed, batteryDropPercent, remainingBatteryPct, roundTripSafe } =
+    calculateScooterBattery(distanceKm);
 
   return {
     id: tierId,
     name: spec.name,
+    unlockFee: spec.unlockFee,
     ratePerMin: spec.ratePerMin,
-    durationMinutes: logicalMinutes,
+    durationMinutes: scooterMinutes,
     costEgp,
     costPerKm,
-    batteryUsedPct,
-    energyWh,
+    batteryUsedPct: batteryDropPercent,
+    energyWh: whUsed,
     remainingBatteryPct,
     roundTripSafe,
   };
@@ -101,23 +111,16 @@ export function computeTripReceipt(params: {
   fromLabel: string;
   toLabel: string;
   distanceMeters: number;
-  osrmDurationSeconds: number;
+  osrmDurationSeconds?: number;
   selectedTier: RabbitTierId;
   isGpsOrigin: boolean;
   isApproxRoute: boolean;
-  elevationFactor?: number;
 }): TripReceiptData {
-  const elevationFactor = params.elevationFactor ?? 1.0;
   const tiers = RABBIT_MOBILITY_TIERS.map((t) =>
-    computeTierBreakdown(
-      t.id,
-      params.distanceMeters,
-      params.osrmDurationSeconds,
-      elevationFactor
-    )
+    computeTierBreakdown(t.id, params.distanceMeters)
   );
   const selected = tiers.find((t) => t.id === params.selectedTier) ?? tiers[0];
-  const distanceKm = Number(Math.max(0.05, params.distanceMeters / 1000).toFixed(2));
+  const distanceKm = Number(Math.max(0, params.distanceMeters / 1000).toFixed(2));
   const co2SavedKg = Number((distanceKm * CO2_KG_PER_KM_PETROL_CAR).toFixed(2));
   const now = Date.now();
   const shortCode = Math.floor(1000 + (now % 9000));
@@ -131,6 +134,7 @@ export function computeTripReceipt(params: {
     durationMinutes: selected.durationMinutes,
     tier: selected.id,
     tierName: selected.name,
+    unlockFee: selected.unlockFee,
     ratePerMin: selected.ratePerMin,
     costEgp: selected.costEgp,
     costPerKm: selected.costPerKm,
@@ -150,14 +154,12 @@ export function computeOfflineTripReceipt(
   minutes: number
 ): TripReceiptData {
   const safeMins = Math.max(1, Math.round(minutes));
-  const selectedSpec = RABBIT_VEHICLE_SPECS[tierId];
-  const distanceKm = Number(((safeMins / 60) * selectedSpec.cruiseSpeedKmh).toFixed(2));
+  const distanceKm = (safeMins / 60) * SCOOTER_AVG_SPEED_KMH;
   const distanceMeters = distanceKm * 1000;
   return computeTripReceipt({
     fromLabel: 'Manual Estimate (Offline)',
     toLabel: `~${safeMins} min ride`,
     distanceMeters,
-    osrmDurationSeconds: safeMins * 60,
     selectedTier: tierId,
     isGpsOrigin: false,
     isApproxRoute: true,
@@ -165,10 +167,11 @@ export function computeOfflineTripReceipt(
 }
 
 export function buildReceiptPromptForAI(receipt: TripReceiptData): string {
+  const unlock = receipt.unlockFee ?? 0;
   const tierLines = receipt.tiers
     .map(
       (t) =>
-        `  - Rabbit ${t.name} (${t.ratePerMin} EGP/min): ${t.costEgp.toFixed(2)} EGP | ${t.durationMinutes} min | ${t.batteryUsedPct.toFixed(1)}% battery (${t.energyWh.toFixed(0)} Wh) | ${t.roundTripSafe ? 'Round-trip safe' : 'One-way recommended'}`
+        `  - Rabbit ${t.name} (${t.unlockFee ?? 0} EGP unlock + ${t.ratePerMin} EGP/min): ${t.costEgp.toFixed(1)} EGP | ${t.durationMinutes} min`
     )
     .join('\n');
 
@@ -177,17 +180,17 @@ export function buildReceiptPromptForAI(receipt: TripReceiptData): string {
     `- Receipt ID: ${receipt.id}`,
     `- From: ${receipt.fromLabel}`,
     `- To: ${receipt.toLabel}`,
-    `- Distance: ${receipt.distanceKm.toFixed(2)} km`,
-    `- Selected Tier: Rabbit ${receipt.tierName} (${receipt.ratePerMin} EGP/min)`,
-    `- Estimated Ride Time: ${receipt.durationMinutes} min`,
-    `- Total Estimated Cost: ${receipt.costEgp.toFixed(2)} EGP (${receipt.costPerKm.toFixed(2)} EGP/km)`,
-    `- Battery Consumption: ${receipt.batteryUsedPct.toFixed(1)}% (${receipt.energyWh.toFixed(0)} Wh used · ${receipt.remainingBatteryPct.toFixed(1)}% remaining from 100% charge)`,
+    `- Road Distance: ${receipt.distanceKm.toFixed(2)} km`,
+    `- Scooter Ride Time (22 km/h avg): ${receipt.durationMinutes} min`,
+    `- Selected Tier: Rabbit ${receipt.tierName} (${unlock} EGP unlock + ${receipt.ratePerMin} EGP/min)`,
+    `- Total Estimated Cost: ${receipt.costEgp.toFixed(1)} EGP (${receipt.costPerKm.toFixed(2)} EGP/km)`,
+    `- Battery Consumption (15 Wh/km · 360 Wh pack): ${receipt.energyWh} Wh (${receipt.batteryUsedPct.toFixed(1)}% drop · ${receipt.remainingBatteryPct.toFixed(1)}% remaining from 100%)`,
     `- Round Trip Check: ${receipt.roundTripSafe ? 'Safe on a full charge' : 'Recharge recommended before return trip'}`,
     `- CO₂ Saved vs Petrol Car: ~${receipt.co2SavedKg.toFixed(2)} kg`,
     '',
-    'Tier Comparison:',
+    'Tier Pricing Comparison:',
     tierLines,
     '',
-    'Add 2 short, practical riding tips (e.g., traffic pacing or battery preservation) at the bottom of the receipt.',
+    'Add 2 short, practical riding tips at the bottom of the receipt.',
   ].join('\n');
 }

@@ -44,7 +44,7 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
       `Tier: Rabbit ${receipt.tierName} (${receipt.ratePerMin} EGP/min)`,
       `Distance: ${receipt.distanceKm.toFixed(2)} km`,
       `Ride Time: ${receipt.durationMinutes} min`,
-      `Cost: ${receipt.costEgp.toFixed(2)} EGP (${receipt.costPerKm.toFixed(2)} EGP/km)`,
+      `Cost: ${receipt.costEgp.toFixed(1)} EGP (${receipt.costPerKm.toFixed(2)} EGP/km)`,
       `Battery Used: ${receipt.batteryUsedPct.toFixed(1)}% (${receipt.energyWh.toFixed(0)} Wh · ${receipt.remainingBatteryPct.toFixed(1)}% left)`,
       `Round Trip: ${receipt.roundTripSafe ? 'Safe' : 'Recharge recommended'}`,
       `CO2 Saved: ~${receipt.co2SavedKg.toFixed(2)} kg`,
@@ -124,7 +124,7 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
             Cost
           </div>
           <div className="font-display text-sm font-bold text-neutral-950 dark:text-white mt-0.5 leading-none">
-            {receipt.costEgp.toFixed(2)}
+            {receipt.costEgp.toFixed(1)}
           </div>
           <div className="text-[9px] text-neutral-500 dark:text-neutral-400 mt-0.5">
             EGP · {receipt.tierName}
@@ -174,7 +174,7 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
             </span>
           </span>
           <span className="font-mono-code text-neutral-500 dark:text-neutral-400">
-            {receipt.remainingBatteryPct.toFixed(0)}% left
+            {receipt.remainingBatteryPct.toFixed(1)}% left
           </span>
         </div>
         <div className="w-full h-1.5 rounded-full bg-black/[0.08] dark:bg-white/[0.10] overflow-hidden">
@@ -188,7 +188,7 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
       {/* Dashed Divider */}
       <div className="border-t border-dashed border-black/15 dark:border-white/15" />
 
-      {/* 3-Tier Logic Comparison Strip */}
+      {/* 3-Tier Logic Comparison Strip (Exact ordered pricing, no fake discount badges) */}
       <div className="px-3.5 py-2 grid grid-cols-3 gap-1.5 text-[10px]">
         {receipt.tiers.map((t) => {
           const isCurrent = t.id === receipt.tier;
@@ -201,14 +201,12 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
                   : 'bg-black/[0.04] dark:bg-white/[0.05] text-neutral-700 dark:text-neutral-300'
               }`}
             >
-              <div className="font-semibold flex items-center justify-between">
-                <span>{t.name}</span>
-                <span className="opacity-70 font-mono-code text-[9px]">
-                  -{Math.round(t.batteryUsedPct)}%
-                </span>
+              <div className="font-semibold">{t.name}</div>
+              <div className="font-mono-code text-[9px] opacity-70">
+                {t.ratePerMin} EGP/m
               </div>
-              <div className="font-mono-code font-medium mt-0.5">
-                {t.costEgp.toFixed(2)} EGP
+              <div className="font-mono-code font-semibold mt-0.5">
+                {t.costEgp.toFixed(1)} EGP
               </div>
             </div>
           );

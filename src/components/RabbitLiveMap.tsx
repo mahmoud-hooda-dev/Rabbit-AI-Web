@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   LngLatBounds,
   Map as MapLibreMap,
@@ -16,21 +17,30 @@ import {
   ArrowLeft,
   ArrowUpDown,
   BatteryCharging,
+  Bed,
   Box,
   ChevronDown,
   ChevronUp,
   Clock,
   Crosshair,
+  GraduationCap,
   Loader2,
   LocateFixed,
   MapPin,
   Minus,
   Navigation,
+  Plane,
   Plus,
   ReceiptText,
   RotateCw,
   Route as RouteIcon,
   ShieldCheck,
+  ShoppingBag,
+  Stethoscope,
+  TrainFront,
+  Trees,
+  Utensils,
+  Waves,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -42,6 +52,15 @@ import {
   computeTierBreakdown,
   computeTripReceipt,
 } from '../utils/rabbitMobility';
+import {
+  detectPlaceCategory,
+  getCachedPlaceSearch,
+  haversineDistanceMeters,
+  parseCoordinatesOrMapsUrl,
+  searchPlacesInstant,
+  type PlaceCategory,
+  type PlaceSuggestion,
+} from '../utils/placeSearch';
 
 setWorkerUrl(maplibreWorkerUrl);
 
@@ -65,16 +84,7 @@ interface PlacePoint {
   lng: number;
   label: string;
   subtitle?: string;
-}
-
-interface PlaceSuggestion {
-  id: string;
-  name: string;
-  subtitle: string;
-  typeLabel?: string;
-  lat: number;
-  lng: number;
-  source: 'photon' | 'nominatim';
+  category?: PlaceCategory;
 }
 
 interface RouteData {
@@ -100,6 +110,77 @@ const BASE_LAYER_IDS = {
   hybridBoundaries: 'layer-hybrid-boundaries',
   hybridCartoLabels: 'layer-hybrid-carto-labels',
 } as const;
+
+const CATEGORY_META: Record<
+  PlaceCategory,
+  {
+    Icon: React.ComponentType<{ className?: string }>;
+    colorClass: string;
+    pinHex: string;
+    badgeBg: string;
+  }
+> = {
+  education: {
+    Icon: GraduationCap,
+    colorClass: 'text-indigo-600 dark:text-indigo-300',
+    pinHex: '#6366f1',
+    badgeBg: 'bg-indigo-500/15',
+  },
+  food: {
+    Icon: Utensils,
+    colorClass: 'text-amber-600 dark:text-amber-300',
+    pinHex: '#f59e0b',
+    badgeBg: 'bg-amber-500/15',
+  },
+  medical: {
+    Icon: Stethoscope,
+    colorClass: 'text-rose-600 dark:text-rose-300',
+    pinHex: '#f43f5e',
+    badgeBg: 'bg-rose-500/15',
+  },
+  shopping: {
+    Icon: ShoppingBag,
+    colorClass: 'text-fuchsia-600 dark:text-fuchsia-300',
+    pinHex: '#d946ef',
+    badgeBg: 'bg-fuchsia-500/15',
+  },
+  hotel: {
+    Icon: Bed,
+    colorClass: 'text-violet-600 dark:text-violet-300',
+    pinHex: '#8b5cf6',
+    badgeBg: 'bg-violet-500/15',
+  },
+  beach: {
+    Icon: Waves,
+    colorClass: 'text-cyan-600 dark:text-cyan-300',
+    pinHex: '#06b6d4',
+    badgeBg: 'bg-cyan-500/15',
+  },
+  park: {
+    Icon: Trees,
+    colorClass: 'text-emerald-600 dark:text-emerald-300',
+    pinHex: '#10b981',
+    badgeBg: 'bg-emerald-500/15',
+  },
+  transit: {
+    Icon: TrainFront,
+    colorClass: 'text-orange-600 dark:text-orange-300',
+    pinHex: '#f97316',
+    badgeBg: 'bg-orange-500/15',
+  },
+  airport: {
+    Icon: Plane,
+    colorClass: 'text-sky-600 dark:text-sky-300',
+    pinHex: '#0ea5e9',
+    badgeBg: 'bg-sky-500/15',
+  },
+  general: {
+    Icon: MapPin,
+    colorClass: 'text-purple-600 dark:text-purple-300',
+    pinHex: '#a855f7',
+    badgeBg: 'bg-purple-500/15',
+  },
+};
 
 function buildPersistentMapStyle(isDark: boolean, initialMode: MapModeId): StyleSpecification {
   const showSatellite = initialMode === 'satellite' || initialMode === 'hybrid';
@@ -320,130 +401,37 @@ function createCirclePolygon(
   };
 }
 
-function haversineDistanceMeters(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const R = 6371000;
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLng = ((lng2 - lng1) * Math.PI) / 180;
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function formatPhotonSuggestion(feature: {
-  geometry?: { coordinates?: [number, number] };
-  properties?: Record<string, string | number | undefined>;
-}): PlaceSuggestion | null {
-  const coords = feature.geometry?.coordinates;
-  if (!coords || coords.length < 2) return null;
-  const [lng, lat] = coords;
-  const p = feature.properties ?? {};
-  const name =
-    String(p.name || p.street || p.city || p.state || p.country || '').trim() ||
-    `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-
-  const parts = [
-    p.street && p.street !== name ? String(p.street) : '',
-    p.district ? String(p.district) : '',
-    p.city && p.city !== name ? String(p.city) : '',
-    p.state && p.state !== p.city ? String(p.state) : '',
-    p.country ? String(p.country) : '',
-  ].filter(Boolean);
-
-  return {
-    id: `photon_${p.osm_id ?? `${lat}_${lng}`}_${Math.random().toString(36).slice(2, 6)}`,
-    name,
-    subtitle: parts.slice(0, 3).join(', ') || `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
-    typeLabel: typeof p.osm_value === 'string' ? p.osm_value.replace(/_/g, ' ') : undefined,
-    lat,
-    lng,
-    source: 'photon',
-  };
-}
-
-interface NominatimItem {
-  place_id?: number;
-  lat: string;
-  lon: string;
-  name?: string;
-  display_name: string;
-  type?: string;
-}
-
-function formatNominatimSuggestion(item: NominatimItem): PlaceSuggestion {
-  const lat = Number(item.lat);
-  const lng = Number(item.lon);
-  const split = item.display_name.split(',').map((s) => s.trim());
-  const name = item.name?.trim() || split[0] || item.display_name;
-  const subtitle = split.slice(1, 4).join(', ') || item.display_name;
-  return {
-    id: `nom_${item.place_id ?? `${lat}_${lng}`}`,
-    name,
-    subtitle,
-    typeLabel: item.type?.replace(/_/g, ' '),
-    lat,
-    lng,
-    source: 'nominatim',
-  };
-}
-
-async function searchPlacesWithFallback(
-  query: string,
-  biasLat: number,
-  biasLng: number,
-  signal: AbortSignal
-): Promise<PlaceSuggestion[]> {
-  try {
-    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=6&lat=${encodeURIComponent(biasLat)}&lon=${encodeURIComponent(biasLng)}`;
-    const res = await fetch(photonUrl, { signal });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        features?: Array<{
-          geometry?: { coordinates?: [number, number] };
-          properties?: Record<string, string | number | undefined>;
-        }>;
-      };
-      const items = (data.features ?? [])
-        .map(formatPhotonSuggestion)
-        .filter((x): x is PlaceSuggestion => x !== null);
-      if (items.length > 0) return items;
-    }
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw err;
-  }
-
-  const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(query)}&countrycodes=eg&limit=6&addressdetails=1`;
-  const nomRes = await fetch(nomUrl, { signal });
-  if (!nomRes.ok) return [];
-  const nomData = (await nomRes.json()) as NominatimItem[];
-  return nomData.map(formatNominatimSuggestion);
-}
-
 async function reverseGeocodeFree(
   lat: number,
   lng: number,
   languageCode: string
-): Promise<string> {
+): Promise<{ label: string; category: PlaceCategory }> {
   try {
     const res = await fetch(
       `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=${encodeURIComponent(languageCode)}`
     );
-    if (!res.ok) return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-    const data = (await res.json()) as { name?: string; display_name?: string };
-    if (data.name) return data.name;
-    if (data.display_name) {
-      return data.display_name.split(',').slice(0, 3).join(',').trim();
+    if (!res.ok) {
+      return { label: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, category: 'general' };
     }
-    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const data = (await res.json()) as {
+      name?: string;
+      display_name?: string;
+      type?: string;
+      category?: string;
+    };
+    const label = data.name
+      ? data.name
+      : data.display_name
+        ? data.display_name.split(',').slice(0, 3).join(',').trim()
+        : `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    const category = detectPlaceCategory(
+      label,
+      data.display_name ?? '',
+      `${data.category ?? ''} ${data.type ?? ''}`
+    );
+    return { label, category };
   } catch {
-    return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    return { label: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, category: 'general' };
   }
 }
 
@@ -483,10 +471,9 @@ async function fetchOsrmRoute(
     destination.lng
   );
   const roadMeters = straightMeters * 1.28;
-  const estSeconds = (roadMeters / 1000 / 28) * 3600;
   return {
     distanceMeters: roadMeters,
-    durationSeconds: estSeconds,
+    durationSeconds: 0,
     coordinates: [
       [origin.lng, origin.lat],
       [destination.lng, destination.lat],
@@ -518,22 +505,29 @@ function createOriginPinElement(): HTMLElement {
   return el;
 }
 
-function createDestinationPinElement(): HTMLElement {
+function createCategoryDestinationPinElement(category: PlaceCategory = 'general'): HTMLElement {
+  const meta = CATEGORY_META[category] ?? CATEGORY_META.general;
+  const IconComp = meta.Icon;
+  const iconSvg = renderToStaticMarkup(
+    <IconComp className="w-[15px] h-[15px] text-white" />
+  );
+
   const el = document.createElement('div');
   el.className = 'rabbit-dest-pin';
   el.setAttribute('aria-label', 'Selected destination');
   el.innerHTML = `
-    <svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M14 0C6.268 0 0 6.268 0 14c0 10.5 14 22 14 22s14-11.5 14-22C28 6.268 21.732 0 14 0z" fill="#a855f7"/>
-      <path d="M14 1.5C7.096 1.5 1.5 7.096 1.5 14c0 9.15 11.17 19.35 12.5 20.52C15.33 33.35 26.5 23.15 26.5 14 26.5 7.096 20.904 1.5 14 1.5z" stroke="rgba(255,255,255,0.65)" stroke-width="1.5"/>
-      <circle cx="14" cy="14" r="5" fill="#ffffff"/>
-    </svg>
+    <div style="position:relative;width:34px;height:40px;display:flex;flex-direction:column;align-items:center;">
+      <div style="width:32px;height:32px;border-radius:9999px;background:${meta.pinHex};border:2px solid rgba(255,255,255,0.92);display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,0.42);">
+        ${iconSvg}
+      </div>
+      <div style="width:0;height:0;border-left:6px solid transparent;border-right:6px solid transparent;border-top:9px solid ${meta.pinHex};margin-top:-2px;"></div>
+    </div>
   `;
   return el;
 }
 
 /* -------------------------------------------------------------------------- */
-/* Offline Mode Trip Calculator (Uses Logical Physics & Battery Estimation)    */
+/* Offline Mode Trip Calculator (Uses Exact Scooter Physics & Battery Formula) */
 /* -------------------------------------------------------------------------- */
 
 const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
@@ -549,7 +543,7 @@ const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
 
   return (
     <div className="w-full h-full flex items-center justify-center px-4 pt-16 pb-8 overflow-y-auto">
-      <div className="w-full max-w-md rounded-3xl liquid-glass-strong p-5 space-y-4">
+      <div className="w-full max-w-md rounded-3xl map-frosted-glass p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-2xl bg-black/[0.06] dark:bg-white/[0.09] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">
@@ -660,10 +654,10 @@ const OfflineTripCalculator: React.FC<{ onBackToChat: () => void }> = ({
           <div className="p-2.5 rounded-2xl bg-black/[0.05] dark:bg-white/[0.07]">
             <div className="text-[10px] text-neutral-500 dark:text-neutral-400">Battery</div>
             <div className="font-display text-base font-semibold text-neutral-950 dark:text-white">
-              -{receipt.batteryUsedPct.toFixed(0)}%
+              -{receipt.batteryUsedPct.toFixed(1)}%
             </div>
             <div className="text-[9px] text-neutral-500 dark:text-neutral-400">
-              {receipt.energyWh.toFixed(0)} Wh
+              {receipt.energyWh} Wh
             </div>
           </div>
         </div>
@@ -688,6 +682,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
   const userMarkerRef = useRef<Marker | null>(null);
   const originMarkerRef = useRef<Marker | null>(null);
   const destMarkerRef = useRef<Marker | null>(null);
+  const destCategoryRef = useRef<PlaceCategory>('general');
   const hasCenteredOnGpsRef = useRef(false);
   const watchIdRef = useRef<number | null>(null);
   const is3DRef = useRef(false);
@@ -773,16 +768,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         map.setPaintProperty('background-base', 'background-color', dark ? '#09090b' : '#dfe4ea');
       }
       if (map.getLayer('route-line-casing')) {
-        map.setPaintProperty(
-          'route-line-casing',
-          'line-color',
-          isTer ? '#ffffff' : '#000000'
-        );
-        map.setPaintProperty(
-          'route-line-casing',
-          'line-opacity',
-          isTer ? 0.85 : 0.62
-        );
+        map.setPaintProperty('route-line-casing', 'line-color', isTer ? '#ffffff' : '#000000');
+        map.setPaintProperty('route-line-casing', 'line-opacity', isTer ? 0.85 : 0.62);
       }
 
       map.triggerRepaint();
@@ -831,28 +818,28 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       if (target === 'from') {
         skipNextFromSearchRef.current = true;
         setUseGpsForOrigin(false);
-        setFromPoint({ lat, lng, label: tempLabel });
+        setFromPoint({ lat, lng, label: tempLabel, category: 'general' });
         setFromQuery(tempLabel);
 
         const resolved = await reverseGeocodeFree(lat, lng, languageCode);
         setFromPoint((prev) =>
           prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
-            ? { ...prev, label: resolved }
+            ? { ...prev, label: resolved.label, category: resolved.category }
             : prev
         );
-        setFromQuery((prev) => (prev === tempLabel ? resolved : prev));
+        setFromQuery((prev) => (prev === tempLabel ? resolved.label : prev));
       } else {
         skipNextToSearchRef.current = true;
-        setToPoint({ lat, lng, label: tempLabel });
+        setToPoint({ lat, lng, label: tempLabel, category: 'general' });
         setToQuery(tempLabel);
 
         const resolved = await reverseGeocodeFree(lat, lng, languageCode);
         setToPoint((prev) =>
           prev && Math.abs(prev.lat - lat) < 1e-6 && Math.abs(prev.lng - lng) < 1e-6
-            ? { ...prev, label: resolved }
+            ? { ...prev, label: resolved.label, category: resolved.category }
             : prev
         );
-        setToQuery((prev) => (prev === tempLabel ? resolved : prev));
+        setToQuery((prev) => (prev === tempLabel ? resolved.label : prev));
       }
     });
 
@@ -939,7 +926,6 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     }
   }, []);
 
-  // Request high-accuracy GPS (called both on mount & explicitly via user click)
   const requestGpsLocation = useCallback(
     (forceRecenter = false) => {
       if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -959,11 +945,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       setGpsStatus('locating');
       setGpsBannerDismissed(false);
 
-      // Immediate high-accuracy one-shot request to trigger prompt cleanly
       navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          applyGpsFix(pos, true);
-        },
+        (pos) => applyGpsFix(pos, true),
         (err) => {
           if (err.code === err.PERMISSION_DENIED) {
             setGpsStatus('denied');
@@ -978,7 +961,6 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         }
       );
 
-      // Continuous live GPS watch for movement & accuracy refinement
       watchIdRef.current = navigator.geolocation.watchPosition(
         (pos) => applyGpsFix(pos, true),
         (err) => {
@@ -998,7 +980,6 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     [applyGpsFix]
   );
 
-  // Check geolocation permission state on mount; prompt cleanly if needed
   useEffect(() => {
     if (!isOnline) return;
     let cancelled = false;
@@ -1019,7 +1000,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
             setGpsStatus('prompt');
           }
         } catch {
-          // Permissions API unavailable (e.g. older iOS Safari) — proceed directly
+          // Permissions API unavailable
         }
       }
       if (!cancelled) {
@@ -1058,9 +1039,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     if (src) {
       src.setData({
         type: 'FeatureCollection',
-        features: [
-          createCirclePolygon(userGps.lng, userGps.lat, userGps.accuracy ?? 40),
-        ],
+        features: [createCirclePolygon(userGps.lng, userGps.lat, userGps.accuracy ?? 40)],
       });
     }
   }, [userGps, mapReady]);
@@ -1088,7 +1067,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     }
   }, [useGpsForOrigin, fromPoint, mapReady]);
 
-  // Update destination pin marker
+  // Update destination category pin marker whenever destination or its category updates
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -1096,12 +1075,16 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     if (!toPoint) {
       destMarkerRef.current?.remove();
       destMarkerRef.current = null;
+      destCategoryRef.current = 'general';
       return;
     }
 
-    if (!destMarkerRef.current) {
+    const nextCategory: PlaceCategory = toPoint.category ?? 'general';
+    if (!destMarkerRef.current || destCategoryRef.current !== nextCategory) {
+      destMarkerRef.current?.remove();
+      destCategoryRef.current = nextCategory;
       destMarkerRef.current = new Marker({
-        element: createDestinationPinElement(),
+        element: createCategoryDestinationPinElement(nextCategory),
         anchor: 'bottom',
       })
         .setLngLat([toPoint.lng, toPoint.lat])
@@ -1133,7 +1116,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
 
   const isGpsOrigin = useGpsForOrigin && Boolean(userGps);
 
-  // Calculate live route via free OSRM API whenever origin or destination updates
+  // Calculate live OSRM road route line & exact distanceMeters
   useEffect(() => {
     const map = mapRef.current;
     if (!mapReady || !map) return;
@@ -1207,7 +1190,54 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     mapReady,
   ]);
 
-  // Debounced (300ms) Photon + Nominatim search for active field (From or To)
+  // Apply parsed raw coordinate or Google Maps URL immediately
+  const applyParsedPoint = useCallback(
+    (field: 'from' | 'to', parsed: { lat: number; lng: number; label: string }) => {
+      setSuggestions([]);
+      setDropdownField(null);
+      setPanelCollapsed(false);
+
+      if (field === 'from') {
+        skipNextFromSearchRef.current = true;
+        setUseGpsForOrigin(false);
+        setFromQuery(parsed.label);
+        setFromPoint({ lat: parsed.lat, lng: parsed.lng, label: parsed.label, category: 'general' });
+      } else {
+        skipNextToSearchRef.current = true;
+        setToQuery(parsed.label);
+        setToPoint({ lat: parsed.lat, lng: parsed.lng, label: parsed.label, category: 'general' });
+      }
+
+      mapRef.current?.flyTo({
+        center: [parsed.lng, parsed.lat],
+        zoom: Math.max(mapRef.current.getZoom(), 15),
+        pitch: is3DRef.current ? 60 : 0,
+        bearing: is3DRef.current ? -15 : 0,
+        duration: 950,
+      });
+
+      void reverseGeocodeFree(parsed.lat, parsed.lng, languageCode).then((resolved) => {
+        if (field === 'from') {
+          setFromPoint((prev) =>
+            prev && Math.abs(prev.lat - parsed.lat) < 1e-6 && Math.abs(prev.lng - parsed.lng) < 1e-6
+              ? { ...prev, label: resolved.label, category: resolved.category }
+              : prev
+          );
+          setFromQuery((prev) => (prev === parsed.label ? resolved.label : prev));
+        } else {
+          setToPoint((prev) =>
+            prev && Math.abs(prev.lat - parsed.lat) < 1e-6 && Math.abs(prev.lng - parsed.lng) < 1e-6
+              ? { ...prev, label: resolved.label, category: resolved.category }
+              : prev
+          );
+          setToQuery((prev) => (prev === parsed.label ? resolved.label : prev));
+        }
+      });
+    },
+    [languageCode]
+  );
+
+  // Instant 200ms debounced parallel 3-geocoder search biased to current map view center
   const activeQuery = dropdownField === 'from' ? fromQuery : dropdownField === 'to' ? toQuery : '';
   useEffect(() => {
     if (!isOnline || !dropdownField) return;
@@ -1227,10 +1257,41 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       return;
     }
 
+    // If user pasted raw "lat, lng" or a Google Maps link, offer an instant direct pin option
+    const parsedDirect = parseCoordinatesOrMapsUrl(q);
+    if (parsedDirect) {
+      setSuggestions([
+        {
+          id: `direct_${parsedDirect.lat}_${parsedDirect.lng}`,
+          name: parsedDirect.label,
+          subtitle: 'Exact coordinates / Google Maps pin',
+          typeLabel: 'Pin',
+          category: 'general',
+          lat: parsedDirect.lat,
+          lng: parsedDirect.lng,
+          source: 'nominatim',
+        },
+      ]);
+      setSearchLoading(false);
+      return;
+    }
+
+    const mapCenter = mapRef.current?.getCenter();
+    const biasLat = mapCenter ? mapCenter.lat : effectiveOrigin.lat;
+    const biasLng = mapCenter ? mapCenter.lng : effectiveOrigin.lng;
+
+    // 0ms instant in-memory cache hit
+    const cached = getCachedPlaceSearch(q, biasLat, biasLng);
+    if (cached) {
+      setSuggestions(cached);
+      setSearchLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearchLoading(true);
-      searchPlacesWithFallback(q, effectiveOrigin.lat, effectiveOrigin.lng, controller.signal)
+      searchPlacesInstant(q, biasLat, biasLng, controller.signal)
         .then((results) => {
           if (controller.signal.aborted) return;
           setSuggestions(results);
@@ -1241,7 +1302,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
           setSuggestions([]);
           setSearchLoading(false);
         });
-    }, 300);
+    }, 200);
 
     return () => {
       window.clearTimeout(timer);
@@ -1260,43 +1321,85 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  const handleSelectSuggestion = (item: PlaceSuggestion) => {
-    const field = dropdownField ?? activeField;
-    setSuggestions([]);
-    setDropdownField(null);
-    setPanelCollapsed(false);
+  const handleSelectSuggestion = useCallback(
+    (item: PlaceSuggestion, targetField?: 'from' | 'to') => {
+      const field = targetField ?? dropdownField ?? activeField;
+      setSuggestions([]);
+      setDropdownField(null);
+      setPanelCollapsed(false);
 
-    if (field === 'from') {
-      skipNextFromSearchRef.current = true;
-      setUseGpsForOrigin(false);
-      setFromQuery(item.name);
-      setFromPoint({
-        lat: item.lat,
-        lng: item.lng,
-        label: item.name,
-        subtitle: item.subtitle,
-      });
-    } else {
-      skipNextToSearchRef.current = true;
-      setToQuery(item.name);
-      setToPoint({
-        lat: item.lat,
-        lng: item.lng,
-        label: item.name,
-        subtitle: item.subtitle,
-      });
+      if (field === 'from') {
+        skipNextFromSearchRef.current = true;
+        setUseGpsForOrigin(false);
+        setFromQuery(item.name);
+        setFromPoint({
+          lat: item.lat,
+          lng: item.lng,
+          label: item.name,
+          subtitle: item.subtitle,
+          category: item.category,
+        });
+      } else {
+        skipNextToSearchRef.current = true;
+        setToQuery(item.name);
+        setToPoint({
+          lat: item.lat,
+          lng: item.lng,
+          label: item.name,
+          subtitle: item.subtitle,
+          category: item.category,
+        });
+      }
+
+      const map = mapRef.current;
+      if (map) {
+        map.flyTo({
+          center: [item.lng, item.lat],
+          zoom: Math.max(map.getZoom(), 14.5),
+          pitch: is3DRef.current ? 60 : 0,
+          bearing: is3DRef.current ? -15 : 0,
+          duration: 1000,
+        });
+      }
+    },
+    [dropdownField, activeField]
+  );
+
+  const handleInputKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    field: 'from' | 'to',
+    rawValue: string
+  ) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+
+    const parsed = parseCoordinatesOrMapsUrl(rawValue);
+    if (parsed) {
+      applyParsedPoint(field, parsed);
+      return;
     }
 
-    const map = mapRef.current;
-    if (map) {
-      map.flyTo({
-        center: [item.lng, item.lat],
-        zoom: Math.max(map.getZoom(), 14),
-        pitch: is3DRef.current ? 60 : 0,
-        bearing: is3DRef.current ? -15 : 0,
-        duration: 1000,
-      });
+    if (suggestions.length > 0) {
+      handleSelectSuggestion(suggestions[0], field);
+      return;
     }
+
+    const q = rawValue.trim();
+    if (q.length < 2) return;
+
+    const mapCenter = mapRef.current?.getCenter();
+    const biasLat = mapCenter ? mapCenter.lat : effectiveOrigin.lat;
+    const biasLng = mapCenter ? mapCenter.lng : effectiveOrigin.lng;
+    const controller = new AbortController();
+    setSearchLoading(true);
+    void searchPlacesInstant(q, biasLat, biasLng, controller.signal)
+      .then((results) => {
+        setSearchLoading(false);
+        if (results.length > 0) {
+          handleSelectSuggestion(results[0], field);
+        }
+      })
+      .catch(() => setSearchLoading(false));
   };
 
   const handleUseGpsOrigin = () => {
@@ -1327,6 +1430,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               lat: userGps.lat,
               lng: userGps.lng,
               label: `My Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`,
+              category: 'general',
             }
           : null;
     const prevTo = toPoint;
@@ -1424,13 +1528,13 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
       {/* Full-Bleed MapLibre GL JS Canvas */}
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top Floating Dual From/To Route Card + 3-Mode Switcher + 3D Toggle */}
+      {/* Top Floating Dual From/To Route Card + Exact Existing Map Mode Pill Bar + 3D Toggle */}
       <div className="pointer-events-none absolute top-14 left-3 right-3 z-20 flex flex-col gap-2 items-stretch sm:items-start">
         <div className="flex flex-col md:flex-row md:items-start gap-2 w-full">
-          {/* Dual From / To Search Panel */}
+          {/* Dual From / To Search Panel (Frosted Glass) */}
           <div
             ref={searchBoxRef}
-            className="pointer-events-auto relative w-full sm:w-[350px] md:w-[372px] rounded-2xl liquid-glass-strong p-2 shadow-xl"
+            className="pointer-events-auto relative w-full sm:w-[350px] md:w-[372px] rounded-2xl map-frosted-glass backdrop-blur-xl p-2"
           >
             <div className="flex items-stretch gap-1.5">
               {/* Vertical Route Indicator Dots */}
@@ -1466,6 +1570,15 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       setUseGpsForOrigin(false);
                       setFromQuery(e.target.value);
                     }}
+                    onPaste={(e) => {
+                      const text = e.clipboardData.getData('text');
+                      const parsed = parseCoordinatesOrMapsUrl(text);
+                      if (parsed) {
+                        e.preventDefault();
+                        applyParsedPoint('from', parsed);
+                      }
+                    }}
+                    onKeyDown={(e) => handleInputKeyDown(e, 'from', fromQuery)}
                     placeholder={
                       userGps
                         ? `My Live GPS (±${Math.round(userGps.accuracy ?? 25)}m)`
@@ -1526,7 +1639,16 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       setDropdownField('to');
                       setToQuery(e.target.value);
                     }}
-                    placeholder="Where are you riding to?"
+                    onPaste={(e) => {
+                      const text = e.clipboardData.getData('text');
+                      const parsed = parseCoordinatesOrMapsUrl(text);
+                      if (parsed) {
+                        e.preventDefault();
+                        applyParsedPoint('to', parsed);
+                      }
+                    }}
+                    onKeyDown={(e) => handleInputKeyDown(e, 'to', toQuery)}
+                    placeholder="Search place, coords, or Maps link..."
                     aria-label="Destination location (To)"
                     className="flex-1 min-w-0 bg-transparent text-xs text-neutral-950 dark:text-white placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none"
                   />
@@ -1558,45 +1680,49 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               </button>
             </div>
 
-            {/* Live Autocomplete Dropdown */}
+            {/* Live Autocomplete Dropdown with Dynamic Category Icons (Frosted Glass) */}
             {dropdownField && suggestions.length > 0 && (
-              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl liquid-glass-strong overflow-hidden max-h-60 overflow-y-auto shadow-2xl">
-                {suggestions.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectSuggestion(item)}
-                    className="w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.06] dark:hover:bg-white/[0.10] border-b border-black/[0.05] dark:border-white/[0.06] last:border-none"
-                  >
-                    <MapPin
-                      className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${
-                        dropdownField === 'from' ? 'text-teal-500' : 'text-purple-500'
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
-                          {item.name}
-                        </span>
-                        {item.typeLabel && (
-                          <span className="text-[9px] uppercase tracking-wide text-neutral-500 dark:text-neutral-400 shrink-0">
-                            {item.typeLabel}
+              <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-40 rounded-2xl map-frosted-glass backdrop-blur-xl overflow-hidden max-h-64 overflow-y-auto">
+                {suggestions.map((item) => {
+                  const meta = CATEGORY_META[item.category] ?? CATEGORY_META.general;
+                  const CategoryIcon = meta.Icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectSuggestion(item)}
+                      className="w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.10] border-b border-black/[0.06] dark:border-white/[0.08] last:border-none transition-colors"
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-xl ${meta.badgeBg} flex items-center justify-center shrink-0 mt-0.5`}
+                      >
+                        <CategoryIcon className={`w-3.5 h-3.5 ${meta.colorClass}`} />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
+                            {item.name}
                           </span>
-                        )}
+                          {item.typeLabel && (
+                            <span className="text-[9px] uppercase tracking-wide text-neutral-500 dark:text-neutral-400 shrink-0">
+                              {item.typeLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-neutral-600 dark:text-neutral-400 truncate">
+                          {item.subtitle}
+                        </div>
                       </div>
-                      <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                        {item.subtitle}
-                      </div>
-                    </div>
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* 3-Mode Switcher Pill (Satellite / Terrain / Hybrid) + Independent 3D Toggle */}
+          {/* Exact Existing 3-Mode Pill Bar (Satellite / Terrain / Hybrid) + Standalone 3D + Status Chip (Frosted Glass) */}
           <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 self-start max-w-full">
-            <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl liquid-glass-strong shadow-lg max-w-full overflow-x-auto">
+            <div className="inline-flex items-center gap-0.5 p-1 rounded-2xl map-frosted-glass backdrop-blur-xl max-w-full overflow-x-auto">
               {MAP_MODES.map((mode) => {
                 const active = mapMode === mode.id;
                 return (
@@ -1622,27 +1748,27 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               onClick={() => setIs3D((prev) => !prev)}
               aria-pressed={is3D}
               title="Toggle 3D terrain & tilted camera (works in every mode)"
-              className={`spring-tap min-h-[36px] px-3 rounded-2xl text-[11px] font-bold flex items-center gap-1.5 shadow-lg whitespace-nowrap ${
+              className={`spring-tap min-h-[36px] px-3 rounded-2xl text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap backdrop-blur-xl ${
                 is3D
-                  ? 'bg-teal-500 text-white'
-                  : 'liquid-glass-strong text-neutral-900 dark:text-white hover:opacity-90'
+                  ? 'bg-teal-500/85 text-white border border-teal-300/30 shadow-lg'
+                  : 'map-frosted-glass text-neutral-900 dark:text-white hover:opacity-90'
               }`}
             >
               <Box className="w-3.5 h-3.5" />
               <span>3D</span>
             </button>
 
-            <span className="hidden sm:inline-flex items-center px-2.5 min-h-[28px] rounded-xl liquid-glass text-[10px] font-medium text-neutral-800 dark:text-neutral-200 shadow-sm">
+            <span className="hidden sm:inline-flex items-center px-2.5 min-h-[28px] rounded-xl map-frosted-glass backdrop-blur-xl text-[10px] font-medium text-neutral-800 dark:text-neutral-200">
               {activeModeBadge}
               {is3D ? ' · 3D' : ''}
             </span>
           </div>
         </div>
 
-        {/* Prominent GPS Prompt / Permission Denied / Error Notice */}
+        {/* GPS Prompt / Permission Denied / Error Notice (Frosted Glass) */}
         {(gpsStatus === 'prompt' || gpsStatus === 'denied' || gpsStatus === 'error') &&
           !gpsBannerDismissed && (
-            <div className="pointer-events-auto self-start max-w-md px-3 py-2 rounded-xl liquid-glass-strong text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2 shadow-lg">
+            <div className="pointer-events-auto self-start max-w-md px-3 py-2 rounded-xl map-frosted-glass backdrop-blur-xl text-[11px] text-amber-900 dark:text-amber-200 flex items-center gap-2">
               <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span className="leading-snug">
                 {gpsStatus === 'denied'
@@ -1670,14 +1796,14 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
           )}
       </div>
 
-      {/* Right Side Floating Controls: My Location, 3D Rotate, Zoom */}
+      {/* Right Side Floating Controls: My Location, 3D Rotate, Zoom (Frosted Glass) */}
       <div className="absolute right-3 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5">
         <button
           type="button"
           onClick={handleRecenterGps}
           title="My Location (Live GPS)"
           aria-label="My Location"
-          className={`spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center shadow-lg ${
+          className={`spring-tap w-9 h-9 rounded-xl map-frosted-glass backdrop-blur-xl flex items-center justify-center ${
             gpsStatus === 'active'
               ? 'text-sky-500'
               : 'text-neutral-900 dark:text-white'
@@ -1696,18 +1822,18 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
             onClick={handleRotateCamera}
             title="Rotate 3D view"
             aria-label="Rotate 3D view"
-            className="spring-tap w-9 h-9 rounded-xl liquid-glass-strong flex items-center justify-center text-neutral-900 dark:text-white shadow-lg hover:opacity-90"
+            className="spring-tap w-9 h-9 rounded-xl map-frosted-glass backdrop-blur-xl flex items-center justify-center text-neutral-900 dark:text-white hover:opacity-90"
           >
             <RotateCw className="w-3.5 h-3.5" />
           </button>
         )}
 
-        <div className="flex flex-col rounded-xl liquid-glass-strong overflow-hidden shadow-lg">
+        <div className="flex flex-col rounded-xl map-frosted-glass backdrop-blur-xl overflow-hidden">
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
             aria-label="Zoom in"
-            className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white border-b border-black/[0.06] dark:border-white/[0.08]"
+            className="spring-tap w-9 h-8 flex items-center justify-center text-neutral-900 dark:text-white border-b border-black/10 dark:border-white/10"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -1722,9 +1848,9 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
         </div>
       </div>
 
-      {/* Bottom Floating Compact Trip, Battery & Receipt Card */}
+      {/* Bottom Floating Compact Trip, Battery & Pricing Card (Frosted Glass) */}
       <div className="pointer-events-none absolute bottom-3 left-3 right-3 sm:right-auto sm:w-[372px] z-20 pb-safe">
-        <div className="pointer-events-auto rounded-2xl liquid-glass-strong p-3 space-y-2.5 shadow-2xl">
+        <div className="pointer-events-auto rounded-2xl map-frosted-glass backdrop-blur-xl p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <div className="w-7 h-7 rounded-xl bg-teal-500/15 text-teal-600 dark:text-teal-300 flex items-center justify-center shrink-0">
@@ -1734,7 +1860,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                 <div className="text-xs font-semibold text-neutral-950 dark:text-white truncate">
                   {toPoint ? toPoint.label : 'Rabbit Mobility Live Map'}
                 </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 truncate flex items-center gap-1.5">
+                <div className="text-[10px] text-neutral-600 dark:text-neutral-400 truncate flex items-center gap-1.5">
                   <span
                     className={`inline-block w-1.5 h-1.5 rounded-full ${
                       gpsStatus === 'active'
@@ -1771,16 +1897,12 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
 
           {!panelCollapsed && (
             <>
-              {/* Rabbit Mobility Tiers with Logical Cost & Battery Preview */}
+              {/* Rabbit Mobility Tiers: Exact Ordered Pricing (No fake discount badges) */}
               <div className="grid grid-cols-3 gap-1.5">
                 {RABBIT_MOBILITY_TIERS.map((tier) => {
                   const active = selectedTier === tier.id;
                   const breakdown = routeData
-                    ? computeTierBreakdown(
-                        tier.id,
-                        routeData.distanceMeters,
-                        routeData.durationSeconds
-                      )
+                    ? computeTierBreakdown(tier.id, routeData.distanceMeters)
                     : null;
                   return (
                     <button
@@ -1790,28 +1912,23 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       className={`spring-tap px-2 py-1.5 rounded-xl text-left transition-colors ${
                         active
                           ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
-                          : 'bg-black/[0.05] dark:bg-white/[0.06] text-neutral-800 dark:text-neutral-200 hover:bg-black/[0.09] dark:hover:bg-white/[0.10]'
+                          : 'bg-black/[0.06] dark:bg-white/[0.07] text-neutral-800 dark:text-neutral-200 hover:bg-black/[0.10] dark:hover:bg-white/[0.12]'
                       }`}
                     >
-                      <div className="text-[11px] font-semibold leading-tight flex items-center justify-between gap-1">
-                        <span>{tier.name}</span>
-                        {breakdown && (
-                          <span className="text-[9px] font-mono-code opacity-75">
-                            -{Math.round(breakdown.batteryUsedPct)}%
-                          </span>
-                        )}
+                      <div className="text-[11px] font-semibold leading-tight">
+                        {tier.name}
                       </div>
                       <div
                         className={`text-[10px] font-mono-code ${
                           active
                             ? 'opacity-80'
-                            : 'text-neutral-500 dark:text-neutral-400'
+                            : 'text-neutral-600 dark:text-neutral-400'
                         }`}
                       >
                         {tier.ratePerMin} EGP/m
                       </div>
                       {breakdown && (
-                        <div className="text-[10px] font-semibold mt-0.5">
+                        <div className="text-[11px] font-semibold mt-0.5 font-mono-code">
                           {breakdown.costEgp.toFixed(1)} EGP
                         </div>
                       )}
@@ -1821,7 +1938,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               </div>
 
               {routeLoading && (
-                <div className="px-3 py-2 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] flex items-center gap-2 text-[11px] text-neutral-600 dark:text-neutral-300">
+                <div className="px-3 py-2 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] flex items-center gap-2 text-[11px] text-neutral-700 dark:text-neutral-300">
                   <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-500" />
                   <span>Calculating route, fare &amp; battery consumption...</span>
                 </div>
@@ -1835,8 +1952,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               )}
 
               {activeReceipt && !routeLoading && (
-                <div className="p-2.5 rounded-xl bg-black/[0.05] dark:bg-white/[0.07] space-y-2">
-                  {/* Distance, ETA, Battery row */}
+                <div className="p-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.07] space-y-2">
+                  {/* Distance, Scooter ETA (22 km/h), Battery (15 Wh/km / 360 Wh) */}
                   <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-800 dark:text-neutral-200 flex-wrap">
                     <span className="inline-flex items-center gap-1 font-semibold">
                       <RouteIcon className="w-3.5 h-3.5 text-purple-500" />
@@ -1848,22 +1965,22 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                     </span>
                     <span className="inline-flex items-center gap-1 font-semibold">
                       <BatteryCharging className="w-3.5 h-3.5 text-emerald-500" />
-                      -{activeReceipt.batteryUsedPct.toFixed(1)}% ({activeReceipt.energyWh.toFixed(0)} Wh)
+                      {activeReceipt.energyWh} Wh ({activeReceipt.batteryUsedPct.toFixed(1)}%)
                     </span>
                   </div>
 
                   {/* Cost & Send Stylized Receipt Button */}
                   <div className="flex items-center justify-between gap-2 pt-0.5">
                     <div>
-                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
+                      <div className="text-[10px] text-neutral-600 dark:text-neutral-400 flex items-center gap-1">
                         <span>Rabbit {activeReceipt.tierName}</span>
                         {activeReceipt.roundTripSafe && (
                           <ShieldCheck className="w-3 h-3 text-emerald-500" />
                         )}
                       </div>
                       <div className="font-display text-lg font-semibold leading-tight text-neutral-950 dark:text-white">
-                        {activeReceipt.costEgp.toFixed(2)}{' '}
-                        <span className="text-[11px] font-normal text-neutral-500 dark:text-neutral-400">
+                        {activeReceipt.costEgp.toFixed(1)}{' '}
+                        <span className="text-[11px] font-normal text-neutral-600 dark:text-neutral-400">
                           EGP
                         </span>
                       </div>
@@ -1882,8 +1999,8 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
               )}
 
               {!toPoint && !routeLoading && (
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400 px-0.5 leading-relaxed">
-                  Enter <strong className="text-neutral-700 dark:text-neutral-200">From</strong> &amp; <strong className="text-neutral-700 dark:text-neutral-200">To</strong> above, or tap anywhere on the map to set the active point ({activeField === 'from' ? 'From' : 'To'}).
+                <div className="text-[10px] text-neutral-600 dark:text-neutral-400 px-0.5 leading-relaxed">
+                  Enter <strong className="text-neutral-800 dark:text-neutral-200">From</strong> &amp; <strong className="text-neutral-800 dark:text-neutral-200">To</strong> above, paste coordinates / a Maps link, or tap the map ({activeField === 'from' ? 'From' : 'To'}).
                 </div>
               )}
             </>
