@@ -322,17 +322,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Cpu className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>{t.aiModel}</span>
             </div>
-            <span className="text-[10px] font-mono-code text-neutral-500 dark:text-neutral-400 truncate max-w-[170px]">
-              {selectedModel}
+            <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 truncate max-w-[170px]">
+              {GEMINI_MODEL_PRESETS.find((p) => p.id === selectedModel)?.name || 'Rabbit Hop 3'}
             </span>
           </div>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            {t.aiModelDesc}
+            Choose the Rabbit AI mode best suited for your task. Pro modes automatically fall back to fast streaming if busy.
           </p>
 
           <div className="space-y-1">
             {GEMINI_MODEL_PRESETS.map((preset) => {
-              const isSelected = !useCustomMode && selectedModel === preset.id;
+              const isSelected = selectedModel === preset.id;
               return (
                 <button
                   key={preset.id}
@@ -341,7 +341,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setUseCustomMode(false);
                     onChangeModel(preset.id);
                   }}
-                  className={`spring-tap w-full min-h-[40px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left ${
+                  className={`spring-tap w-full min-h-[42px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left ${
                     isSelected
                       ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
                       : 'bg-black/[0.05] dark:bg-white/[0.06] text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.10]'
@@ -351,13 +351,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="text-xs font-semibold flex items-center gap-1.5 flex-wrap">
                       <span>{preset.name}</span>
                       <span
-                        className={`text-[10px] font-mono-code px-1.5 py-0.5 rounded ${
+                        className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded-md ${
                           isSelected
                             ? 'bg-white/15 text-white dark:bg-black/10 dark:text-black'
-                            : 'bg-black/[0.06] dark:bg-white/[0.08] text-neutral-500 dark:text-neutral-400'
+                            : 'bg-black/[0.06] dark:bg-white/[0.08] text-neutral-600 dark:text-neutral-300'
                         }`}
                       >
-                        {preset.id}
+                        {preset.badge}
                       </span>
                     </div>
                     <div
@@ -374,61 +374,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               );
             })}
-
-            {/* Custom Model ID Option */}
-            <div
-              className={`rounded-xl p-2.5 space-y-1.5 transition-colors ${
-                useCustomMode
-                  ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
-                  : 'bg-black/[0.05] dark:bg-white/[0.06] text-neutral-900 dark:text-neutral-100'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setUseCustomMode(true);
-                  if (customModelId.trim()) {
-                    onChangeModel(customModelId.trim());
-                  }
-                }}
-                className="w-full flex items-center justify-between gap-2 text-left"
-              >
-                <div>
-                  <div className="text-xs font-semibold">Custom Model ID</div>
-                  <div
-                    className={`text-[10px] ${
-                      useCustomMode
-                        ? 'text-neutral-300 dark:text-neutral-600'
-                        : 'text-neutral-500 dark:text-neutral-400'
-                    }`}
-                  >
-                    Enter any Gemini model string anytime
-                  </div>
-                </div>
-                {useCustomMode && <Check className="w-3.5 h-3.5 shrink-0" />}
-              </button>
-
-              <input
-                type="text"
-                value={customModelId}
-                onFocus={() => setUseCustomMode(true)}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  onChangeCustomModelId(val);
-                  setUseCustomMode(true);
-                  if (val.trim()) {
-                    onChangeModel(val.trim());
-                  }
-                }}
-                placeholder="e.g. gemini-3.5-flash-lite"
-                aria-label="Custom Gemini Model ID"
-                className={`w-full min-h-[34px] px-2.5 rounded-lg text-[11px] font-mono-code focus:outline-none ${
-                  useCustomMode
-                    ? 'bg-white/15 text-white placeholder:text-neutral-300 dark:bg-black/10 dark:text-black dark:placeholder:text-neutral-500'
-                    : 'bg-white/75 dark:bg-black/30 text-neutral-950 dark:text-white placeholder:text-neutral-400'
-                }`}
-              />
-            </div>
           </div>
         </section>
 

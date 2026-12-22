@@ -152,7 +152,7 @@ function sanitizeClientErrorMessage(raw: string): {
         return {
           isNotFound: true,
           message:
-            'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+            'This Rabbit AI model is unavailable. Open Settings → AI Model to switch to another model and try again.',
         };
       }
     } catch {
@@ -170,11 +170,21 @@ function sanitizeClientErrorMessage(raw: string): {
     return {
       isNotFound: true,
       message:
-        'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+        'This Rabbit AI model is unavailable. Open Settings → AI Model to switch to another model and try again.',
     };
   }
 
-  const stripped = clean.replace(/\{[\s\S]*\}/g, '').trim();
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return {
+      isNotFound: false,
+      message: 'The response took too long to start. Please try again or switch to Rabbit Helium.',
+    };
+  }
+
+  const stripped = clean
+    .replace(/\{[\s\S]*\}/g, '')
+    .replace(/\bgemini-[a-z0-9.-]+\b/gi, 'Rabbit AI')
+    .trim();
   return {
     isNotFound: false,
     message: stripped || 'Unable to connect to Rabbit AI. Please try again.',

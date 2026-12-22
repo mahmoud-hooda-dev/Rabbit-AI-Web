@@ -11,28 +11,94 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
-const DEFAULT_MODEL = 'gemini-3-flash-preview';
-const FREE_TIER_FALLBACK_MODELS = [
-  'gemini-3-flash-preview',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
-] as const;
-const DEPRECATED_MODEL_REMAP: Record<string, string> = {
-  'gemini-2.5-flash': 'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.0-flash': 'gemini-3-flash-preview',
-  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.5-pro': 'gemini-3.8-flash',
-  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+const DEFAULT_MODEL = 'rabbit-hop-3';
+
+interface RabbitModelBackendSpec {
+  displayName: string;
+  primaryModels: string[];
+  temperature: number;
+  disableThinking: boolean;
+  fullThinking?: boolean;
+  firstTokenTimeoutMs: number;
+  modeInstruction: string;
+}
+
+const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
+  'rabbit-helium': {
+    displayName: 'Rabbit Helium',
+    primaryModels: ['gemini-2.5-flash-lite', 'gemini-2.5-flash'],
+    temperature: 0.5,
+    disableThinking: true,
+    firstTokenTimeoutMs: 8000,
+    modeInstruction:
+      'Active Mode: Rabbit Helium (Fastest). Give ultra-crisp, immediate, accurate answers with zero fluff.',
+  },
+  'rabbit-hop-3': {
+    displayName: 'Rabbit Hop 3',
+    primaryModels: ['gemini-2.5-flash'],
+    temperature: 0.7,
+    disableThinking: true,
+    firstTokenTimeoutMs: 10000,
+    modeInstruction:
+      'Active Mode: Rabbit Hop 3 (Balanced & Smart). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
+  },
+  'rabbit-neon': {
+    displayName: 'Rabbit Neon',
+    primaryModels: ['gemini-2.5-flash'],
+    temperature: 0.9,
+    disableThinking: true,
+    firstTokenTimeoutMs: 10000,
+    modeInstruction:
+      'Active Mode: Rabbit Neon (Creative & Writing). Bring vivid imagination, crisp storytelling, fresh brainstorming, and expressive tone tailored to the user.',
+  },
+  'rabbit-carbon': {
+    displayName: 'Rabbit Carbon',
+    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    temperature: 0.35,
+    disableThinking: false,
+    firstTokenTimeoutMs: 12000,
+    modeInstruction:
+      'Active Mode: Rabbit Carbon (Deep Coding & Precision). Break down complex math, debugging, and software architecture step by step. Produce clean, complete, bug-free code, verify edge cases, and anticipate follow-up engineering needs.',
+  },
+  'rabbit-quantum': {
+    displayName: 'Rabbit Quantum',
+    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    temperature: 0.55,
+    disableThinking: false,
+    firstTokenTimeoutMs: 12000,
+    modeInstruction:
+      'Active Mode: Rabbit Quantum (Advanced Analysis). Perform thorough multi-step reasoning, synthesize evidence clearly, present balanced structured comparisons, and verify facts carefully before answering.',
+  },
+  'rabbit-ultra': {
+    displayName: 'Rabbit Ultra Mode',
+    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    temperature: 0.6,
+    disableThinking: false,
+    fullThinking: true,
+    firstTokenTimeoutMs: 12000,
+    modeInstruction:
+      'Active Mode: Rabbit Ultra Mode (Maximum Smartivity). Think deeply through every nuance and constraint, decompose multi-part questions step by step, verify calculations and facts carefully, and proactively anticipate useful next steps.',
+  },
 };
-const KNOWN_PRESET_MODELS = new Set<string>([
-  ...FREE_TIER_FALLBACK_MODELS,
-  'gemini-3.1-pro-preview',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-argon',
-]);
+
+const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
+  'gemini-2.5-flash-lite': 'rabbit-helium',
+  'gemini-3.5-flash-lite': 'rabbit-helium',
+  'gemini-2.0-flash-lite': 'rabbit-helium',
+  'gemini-2.5-flash': 'rabbit-hop-3',
+  'gemini-3-flash-preview': 'rabbit-hop-3',
+  'gemini-2.0-flash': 'rabbit-hop-3',
+  'gemini-3.8-flash': 'rabbit-quantum',
+  'gemini-4-hydrogen': 'rabbit-hop-3',
+  'gemini-2.5-pro': 'rabbit-carbon',
+  'gemini-3-pro-preview': 'rabbit-carbon',
+  'gemini-3.1-pro-preview': 'rabbit-ultra',
+  'gemini-4-carbon': 'rabbit-carbon',
+  'gemini-4-neon': 'rabbit-neon',
+  'gemini-4-argon': 'rabbit-ultra',
+};
+
+const UNIVERSAL_FALLBACK_BACKEND_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 const searchQuotaCooldownByKey = new Map<string, number>();
 const modelCooldownByKey = new Map<string, number>();
 
@@ -111,21 +177,20 @@ interface IncomingMessage {
 
 const APP_LAST_UPDATED_ISO = '2026-12-20T14:00:00Z';
 
-const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, built for Rabbit Mobility, created by Mahmoud and powered by ZynxOS 3.
-Identity & Response Style rules:
-- Answer every prompt directly, naturally, and concisely from the very first word.
-- Do NOT repeat your introduction or start replies with "Hello! I am Rabbit AI, a fast, responsive, and intelligent AI assistant created by Mahmoud and powered by ZynxOS 3."
-- ONLY introduce yourself as Rabbit AI created by Mahmoud and powered by ZynxOS 3 when the user specifically asks "who are you", "what are you", or asks about your creator/origin.
-- Never refer to yourself as ZynxOS 3, Gemini, or any other assistant name—your name is exclusively Rabbit AI.
-- This app is built for Rabbit Mobility. You know the official Rabbit Mobility ride pricing tiers in EGP:
-  - Standard: 3.00 EGP/min
-  - Pro: 3.35 EGP/min
-  - Ultra: 3.95 EGP/min
-- When calculating or discussing Rabbit Mobility trip costs, multiply real-time ride minutes by the chosen tier's rate (Standard 3, Pro 3.35, or Ultra 3.95 EGP/min) and show a clear, concise breakdown.
-- If asked about Maps, confirm that live interactive Maps (Normal, Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, place autocomplete search, and live traffic trip cost calculator) are available right inside the Maps tab of this app, as well as in the Rabbit AI Android App (APK for Android 6.0 – 17).
-- If asked whether you have an app (Android app, mobile app, desktop app, or APK), confirm clearly that Rabbit AI has BOTH:
-  1. The official Rabbit AI Android App (APK for Android 6.0 – Android 17), available to download on the Rabbit AI News & APK Portal inside the app menu.
-  2. This Cross-Device Web App / PWA (V1.0.0), installable natively on Android, iOS Safari, Windows, and Mac PCs.
+const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, a sharp, deeply knowledgeable, proactive assistant created by Mahmoud for Rabbit Mobility.
+Core Intelligence & Style:
+- Give direct, accurate, well-structured answers immediately from the first word—zero robotic filler, disclaimers, or repetitive introductions.
+- Understand local context naturally (including Egypt, Alexandria neighborhoods such as Louran, Smouha, Seyouf, Roushdy, Gleem, Stanley, Sidi Gaber, local services, and Rabbit Mobility scooters) as well as global science, mathematics, coding, engineering, and everyday knowledge.
+- Verify facts and calculations carefully before answering. When a question involves multiple steps, math, code, or trade-offs, structure your response cleanly and anticipate helpful follow-up needs.
+- Never expose raw backend model IDs (such as "gemini-...") and never identify yourself as "ZynxOS 3", "Gemini", or any other platform/assistant name. Your identity is exclusively Rabbit AI (and mention your active Rabbit mode name when asked which mode you are running).
+- Only introduce yourself as Rabbit AI created by Mahmoud when the user explicitly asks who you are or who created you.
+- Official Rabbit Mobility scooter specs & pricing (in EGP):
+  - Standard: 3.00 EGP/min (0 EGP unlock)
+  - Pro: 3.35 EGP/min (0 EGP unlock)
+  - Ultra: 3.95 EGP/min (0 EGP unlock)
+  - Average urban scooter speed: 22 km/h | Battery draw: 15 Wh/km on a 360 Wh pack.
+- When asked about Maps, confirm that live interactive Maps (Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, dual From/To search with autocomplete, and exact scooter fare/battery receipts) are built right into the Maps tab.
+- When asked if you have an app, confirm that Rabbit AI is available as both this Cross-Device Web App / PWA (V1.0.0) and the official Rabbit AI Android App (APK for Android 6.0 – 17) via the News & APK Portal in the menu.
 - Use clean Markdown formatting when helpful.`;
 
 const app = express();
@@ -184,13 +249,13 @@ app.post('/api/title', async (req, res) => {
         : '';
     const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
 
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-3-flash-preview'];
+    const candidateModels = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
     for (const m of candidateModels) {
       try {
         const response = await ai.models.generateContent({
           model: m,
           contents: prompt,
-          config: { maxOutputTokens: 24 },
+          config: { maxOutputTokens: 24, thinkingConfig: { thinkingBudget: 0 } },
         });
         const generated = (response.text || '')
           .replace(/[\r\n]+/g, ' ')
@@ -379,7 +444,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
     return {
       code: 'MODEL_NOT_FOUND',
       message:
-        'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+        'This Rabbit AI mode is temporarily unavailable. Tap Switch Model to try another Rabbit AI mode.',
     };
   }
 
@@ -392,7 +457,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
   ) {
     return {
       code: 'AUTH',
-      message: 'API key is missing or invalid. Please check your Gemini API key in Settings.',
+      message: 'API key is missing or invalid. Please check your configuration in Settings.',
     };
   }
 
@@ -405,7 +470,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
   ) {
     return {
       code: 'RATE_LIMIT',
-      message: 'Usage limit reached for this Gemini model right now. Switching to another model...',
+      message: 'This mode is busy right now. Switching automatically to a fast backup...',
     };
   }
 
@@ -418,19 +483,22 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
     combined.includes('unavailable') ||
     combined.includes('overloaded') ||
     combined.includes('econnreset') ||
-    combined.includes('fetch failed')
+    combined.includes('fetch failed') ||
+    combined.includes('timed out')
   ) {
     return {
       code: 'UPSTREAM',
-      message: 'Temporary upstream service issue. Retrying automatically...',
+      message: 'Temporary slowdown. Retrying automatically...',
     };
   }
 
   return {
     code: 'GENERAL',
     message:
-      cleanMsg.replace(/\{[\s\S]*\}/g, '').trim() ||
-      'Unable to complete your request. Please try again.',
+      cleanMsg
+        .replace(/\{[\s\S]*\}/g, '')
+        .replace(/gemini-[\w.-]+/gi, 'Rabbit AI')
+        .trim() || 'Unable to complete your request. Please try again.',
   };
 }
 
@@ -453,9 +521,13 @@ app.post('/api/chat', async (req, res) => {
 
   const rawRequestedModel =
     (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
-  const selectedModel =
-    DEPRECATED_MODEL_REMAP[rawRequestedModel] || rawRequestedModel;
-  const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
+  const resolvedRabbitId =
+    RABBIT_MODEL_CONFIG[rawRequestedModel]
+      ? rawRequestedModel
+      : LEGACY_TO_RABBIT_MODEL[rawRequestedModel] || DEFAULT_MODEL;
+  const rabbitSpec = RABBIT_MODEL_CONFIG[resolvedRabbitId] ?? RABBIT_MODEL_CONFIG[DEFAULT_MODEL];
+  const selectedModel = resolvedRabbitId;
+  const isCustomUnlistedModel = false;
 
   const callKeylessPollinationsFallback = async (systemPromptText: string) => {
     try {
@@ -508,7 +580,11 @@ app.post('/api/chat', async (req, res) => {
     const locationNote = userLocation
       ? `\nUser approximate coordinates (only use if they ask a local question): ${userLocation.latitude.toFixed(4)}, ${userLocation.longitude.toFixed(4)}.`
       : '';
-    const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + languageNote + locationNote;
+    const systemInstruction =
+      RABBIT_SYSTEM_INSTRUCTION +
+      `\n${rabbitSpec.modeInstruction}` +
+      languageNote +
+      locationNote;
 
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -638,27 +714,47 @@ app.post('/api/chat', async (req, res) => {
       }
     };
 
-    // Strictly text-only GenerateContent stream (never passes responseModalities: ['AUDIO'])
-    const runViaGenerateContent = async (targetModel: string, enableSearchTool: boolean) => {
+    // Strictly text-only GenerateContent stream with exact Rabbit mode temperature & thinkingConfig.
+    // Applies timeout ONLY to first-token arrival so streaming long replies never gets cut off mid-sentence!
+    const runViaGenerateContent = async (
+      targetModel: string,
+      enableSearchTool: boolean,
+      firstTokenTimeoutMs: number
+    ) => {
       const contents = messages.map((msg) => ({
         role: msg.role === 'assistant' ? ('model' as const) : ('user' as const),
         parts: buildGenerateContentParts(msg),
       }));
 
-      const disableThinking =
+      const isFlashFamily =
         targetModel === 'gemini-2.5-flash' || targetModel === 'gemini-2.5-flash-lite';
+      const shouldDisableThinking =
+        isFlashFamily && (rabbitSpec.disableThinking || !rabbitSpec.fullThinking);
 
-      const stream = await ai.models.generateContentStream({
-        model: targetModel,
-        contents,
-        config: {
-          systemInstruction,
-          ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-          ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-        },
-      });
+      const stream = await runWithTimeout(
+        ai.models.generateContentStream({
+          model: targetModel,
+          contents,
+          config: {
+            systemInstruction,
+            temperature: rabbitSpec.temperature,
+            ...(shouldDisableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+          },
+        }),
+        firstTokenTimeoutMs,
+        targetModel
+      );
 
-      for await (const chunk of stream) {
+      const iterator = stream[Symbol.asyncIterator]();
+      const emitChunk = (chunk: {
+        text?: string;
+        candidates?: Array<{
+          groundingMetadata?: {
+            groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+          };
+        }>;
+      }) => {
         if (chunk.text) {
           streamedChars += chunk.text.length;
           res.write(`data: ${JSON.stringify({ type: 'delta', text: chunk.text })}\n\n`);
@@ -672,10 +768,29 @@ app.post('/api/chat', async (req, res) => {
             });
           }
         }
+      };
+
+      // Race strictly the FIRST chunk against the timeout so Pro models fall back cleanly at 12s
+      const firstResult = await runWithTimeout(
+        iterator.next(),
+        firstTokenTimeoutMs,
+        targetModel
+      );
+      if (firstResult.done) return;
+      emitChunk(firstResult.value);
+
+      while (true) {
+        const nextResult = await iterator.next();
+        if (nextResult.done) break;
+        emitChunk(nextResult.value);
       }
     };
 
-    const runWithTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> => {
+    const runWithTimeout = async <T,>(
+      promise: Promise<T>,
+      timeoutMs: number,
+      label: string
+    ): Promise<T> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         return await Promise.race([
@@ -690,56 +805,14 @@ app.post('/api/chat', async (req, res) => {
     };
 
     const runSingleModelAttempt = async (targetModel: string, enableSearchTool: boolean) => {
-      const attemptTimeoutMs = enableSearchTool ? 3800 : 8500;
-      const preferGenerateContent =
-        targetModel.startsWith('gemini-2.0') || targetModel.startsWith('gemini-2.5');
-      if (preferGenerateContent) {
-        try {
-          await runWithTimeout(
-            runViaGenerateContent(targetModel, enableSearchTool),
-            attemptTimeoutMs,
-            targetModel
-          );
-        } catch (gcErr) {
-          const parsedGcErr = parseCleanGeminiError(gcErr);
-          if (
-            parsedGcErr.code === 'AUTH' ||
-            parsedGcErr.code === 'RATE_LIMIT' ||
-            parsedGcErr.code === 'MODEL_NOT_FOUND' ||
-            streamedChars > 0
-          ) {
-            throw gcErr;
-          }
-          await runWithTimeout(
-            runViaInteractions(targetModel, enableSearchTool),
-            attemptTimeoutMs,
-            targetModel
-          );
-        }
-      } else {
-        try {
-          await runWithTimeout(
-            runViaInteractions(targetModel, enableSearchTool),
-            attemptTimeoutMs,
-            targetModel
-          );
-        } catch (ixErr) {
-          const parsedIxErr = parseCleanGeminiError(ixErr);
-          if (
-            parsedIxErr.code === 'AUTH' ||
-            parsedIxErr.code === 'RATE_LIMIT' ||
-            parsedIxErr.code === 'MODEL_NOT_FOUND' ||
-            streamedChars > 0
-          ) {
-            throw ixErr;
-          }
-          await runWithTimeout(
-            runViaGenerateContent(targetModel, enableSearchTool),
-            attemptTimeoutMs,
-            targetModel
-          );
-        }
-      }
+      const isProModel = targetModel === 'gemini-2.5-pro';
+      const attemptTimeoutMs = isProModel
+        ? 12000
+        : enableSearchTool
+          ? 5500
+          : rabbitSpec.firstTokenTimeoutMs;
+
+      await runViaGenerateContent(targetModel, enableSearchTool, attemptTimeoutMs);
     };
 
     const lastUserText = (messages[messages.length - 1]?.content || '').trim();
@@ -750,9 +823,9 @@ app.post('/api/chat', async (req, res) => {
       );
 
     const keyBucket = headerKey?.trim() || '__env__';
-    const rawCandidateModels = isCustomUnlistedModel
-      ? [selectedModel]
-      : Array.from(new Set([selectedModel, ...FREE_TIER_FALLBACK_MODELS]));
+    const rawCandidateModels = Array.from(
+      new Set([...rabbitSpec.primaryModels, ...UNIVERSAL_FALLBACK_BACKEND_MODELS])
+    );
 
     const now = Date.now();
     const activeCandidates = rawCandidateModels.filter((m) => {
@@ -846,7 +919,7 @@ app.post('/api/chat', async (req, res) => {
             parsedFinal.code === 'MODEL_NOT_FOUND' && !isCustomUnlistedModel
               ? 'GENERAL'
               : parsedFinal.code,
-          model: failedModelName,
+          model: rabbitSpec.displayName,
           message: parsedFinal.message,
         })}\n\n`
       );

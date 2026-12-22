@@ -31,22 +31,44 @@ export const RABBIT_MOBILITY_TIERS: RabbitMobilityTier[] = [
   },
 ];
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3-flash-preview';
+export type RabbitModelId =
+  | 'rabbit-helium'
+  | 'rabbit-hop-3'
+  | 'rabbit-neon'
+  | 'rabbit-carbon'
+  | 'rabbit-quantum'
+  | 'rabbit-ultra';
+
+export const DEFAULT_GEMINI_MODEL: RabbitModelId = 'rabbit-hop-3';
 
 export const FREE_TIER_CHAT_FALLBACK_MODELS = [
-  'gemini-3-flash-preview',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
+  'rabbit-hop-3',
+  'rabbit-helium',
+  'rabbit-neon',
+  'rabbit-carbon',
+  'rabbit-quantum',
+  'rabbit-ultra',
 ] as const;
 
+/**
+ * Seamlessly migrates any previously saved raw backend model IDs
+ * in localStorage to the custom branded Rabbit AI model lineup.
+ */
 export const DEPRECATED_MODEL_REMAP: Record<string, string> = {
-  'gemini-2.5-flash': 'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.0-flash': 'gemini-3-flash-preview',
-  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.5-pro': 'gemini-3.8-flash',
-  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite': 'rabbit-helium',
+  'gemini-3.5-flash-lite': 'rabbit-helium',
+  'gemini-2.0-flash-lite': 'rabbit-helium',
+  'gemini-2.5-flash': 'rabbit-hop-3',
+  'gemini-3-flash-preview': 'rabbit-hop-3',
+  'gemini-2.0-flash': 'rabbit-hop-3',
+  'gemini-3.8-flash': 'rabbit-quantum',
+  'gemini-4-hydrogen': 'rabbit-hop-3',
+  'gemini-2.5-pro': 'rabbit-carbon',
+  'gemini-3-pro-preview': 'rabbit-carbon',
+  'gemini-3.1-pro-preview': 'rabbit-ultra',
+  'gemini-4-carbon': 'rabbit-carbon',
+  'gemini-4-neon': 'rabbit-neon',
+  'gemini-4-argon': 'rabbit-ultra',
 };
 
 export const OWNER_EMAILS = [
@@ -61,38 +83,57 @@ export function isOwnerEmail(email?: string | null): boolean {
 }
 
 export interface GeminiModelPreset {
-  id: string;
+  id: RabbitModelId;
   name: string;
+  badge: string;
   description: string;
+  tier: 'fast' | 'balanced' | 'creative' | 'pro';
   isDefault?: boolean;
 }
 
 export const GEMINI_MODEL_PRESETS: GeminiModelPreset[] = [
   {
-    id: 'gemini-3-flash-preview',
-    name: 'Rabbit 3 Flash',
-    description: 'Instant sub-second everyday responses (Default)',
+    id: 'rabbit-helium',
+    name: 'Rabbit Helium',
+    badge: 'Fastest',
+    description: 'Instant, lightweight everyday answers with zero delay.',
+    tier: 'fast',
+  },
+  {
+    id: 'rabbit-hop-3',
+    name: 'Rabbit Hop 3',
+    badge: 'Default',
+    description: 'High-speed reasoning, local knowledge, and natural conversation.',
+    tier: 'balanced',
     isDefault: true,
   },
   {
-    id: 'gemini-3.5-flash-lite',
-    name: 'Rabbit 3.5 Lite',
-    description: 'Ultra-fast lightweight replies',
+    id: 'rabbit-neon',
+    name: 'Rabbit Neon',
+    badge: 'Creative',
+    description: 'Expressive brainstorming, writing, and ideation.',
+    tier: 'creative',
   },
   {
-    id: 'gemini-3.8-flash',
-    name: 'Rabbit 3.8 Flash',
-    description: 'Balanced depth & analytical reasoning',
+    id: 'rabbit-carbon',
+    name: 'Rabbit Carbon',
+    badge: 'Deep Coding',
+    description: 'Structured logic, math, software architecture, and clean code.',
+    tier: 'pro',
   },
   {
-    id: 'gemini-4-hydrogen',
-    name: 'Rabbit 4 Hydrogen',
-    description: 'Next-gen Gemini 4 flash model',
+    id: 'rabbit-quantum',
+    name: 'Rabbit Quantum',
+    badge: 'Analysis',
+    description: 'Multi-step problem solving, research synthesis, and comparisons.',
+    tier: 'pro',
   },
   {
-    id: 'gemini-3.1-pro-preview',
-    name: 'Rabbit 3.1 Pro',
-    description: 'Deep reasoning & complex coding (Paid key)',
+    id: 'rabbit-ultra',
+    name: 'Rabbit Ultra Mode',
+    badge: 'Max Smartivity',
+    description: 'Deepest reasoning, full context analysis, and step-by-step thinking.',
+    tier: 'pro',
   },
 ];
 
@@ -129,10 +170,15 @@ export const GEMINI_VOICE_PRESETS: GeminiVoicePreset[] = [
   },
 ];
 
+export function getModelPreset(modelId: string): GeminiModelPreset | undefined {
+  const mapped = DEPRECATED_MODEL_REMAP[modelId] || modelId;
+  return GEMINI_MODEL_PRESETS.find((m) => m.id === mapped);
+}
+
 export function getModelDisplayName(modelId: string): string {
-  const preset = GEMINI_MODEL_PRESETS.find((m) => m.id === modelId);
+  const preset = getModelPreset(modelId);
   if (preset) return preset.name;
-  return modelId || 'Rabbit Lite';
+  return 'Rabbit Hop 3';
 }
 
 export function isImageGenerationPrompt(text: string): boolean {

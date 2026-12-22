@@ -232,7 +232,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
           className="pointer-events-auto absolute bottom-full left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 mb-2 w-64 rounded-2xl liquid-glass-strong p-1.5 space-y-0.5 z-30 spring-popover-in"
           style={{ maxWidth: 'calc(100vw - 24px)' }}
         >
-          {/* Quick AI Model Switcher Pill */}
+          {/* Quick Rabbit AI Model Switcher Pill */}
           <div className="p-0.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.05]">
             <button
               type="button"
@@ -241,7 +241,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Cpu className="w-3.5 h-3.5 shrink-0 text-teal-600 dark:text-teal-400" />
-                <span className="truncate">{t.model}: {activeModelLabel}</span>
+                <span className="truncate">{activeModelLabel}</span>
               </span>
               <ChevronRight
                 className={`w-3.5 h-3.5 shrink-0 transition-transform ${
@@ -251,7 +251,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             </button>
 
             {modelPickerOpen && (
-              <div className="mt-0.5 pt-0.5 border-t border-black/[0.06] dark:border-white/[0.07] space-y-0.5 max-h-44 overflow-y-auto">
+              <div className="mt-0.5 pt-0.5 border-t border-black/[0.06] dark:border-white/[0.07] space-y-0.5 max-h-60 overflow-y-auto">
                 {GEMINI_MODEL_PRESETS.map((preset) => {
                   const active = selectedModel === preset.id;
                   return (
@@ -263,14 +263,32 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                         setModelPickerOpen(false);
                         setMenuOpen(false);
                       }}
-                      className={`spring-tap w-full px-2 py-1.5 rounded-lg flex items-center justify-between gap-2 text-left text-[11px] ${
+                      className={`spring-tap w-full px-2 py-1.5 rounded-lg flex items-start justify-between gap-2 text-left ${
                         active
-                          ? 'bg-white/90 dark:bg-white/15 font-semibold text-neutral-950 dark:text-white'
+                          ? 'bg-white/90 dark:bg-white/15 text-neutral-950 dark:text-white'
                           : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/5 dark:hover:bg-white/[0.06]'
                       }`}
                     >
-                      <span className="truncate">{preset.name}</span>
-                      {active && <Check className="w-3 h-3 shrink-0 text-teal-500" />}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-[11px] font-semibold truncate">
+                            {preset.name}
+                          </span>
+                          <span
+                            className={`text-[9px] font-medium px-1.5 py-0.5 rounded-md ${
+                              active
+                                ? 'bg-teal-500/20 text-teal-700 dark:text-teal-300'
+                                : 'bg-black/[0.06] dark:bg-white/[0.08] text-neutral-500 dark:text-neutral-400'
+                            }`}
+                          >
+                            {preset.badge}
+                          </span>
+                        </span>
+                        <span className="block text-[9.5px] leading-snug text-neutral-500 dark:text-neutral-400 mt-0.5 line-clamp-1">
+                          {preset.description}
+                        </span>
+                      </span>
+                      {active && <Check className="w-3 h-3 mt-1 shrink-0 text-teal-500" />}
                     </button>
                   );
                 })}
@@ -281,9 +299,9 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                     setMenuOpen(false);
                     onOpenModelSettings();
                   }}
-                  className="spring-tap w-full px-2 py-1.5 rounded-lg text-left text-[11px] text-teal-600 dark:text-teal-300 font-medium hover:bg-black/5 dark:hover:bg-white/[0.06]"
+                  className="spring-tap w-full px-2 py-1.5 rounded-lg text-left text-[10.5px] text-teal-600 dark:text-teal-300 font-medium hover:bg-black/5 dark:hover:bg-white/[0.06]"
                 >
-                  Custom Model ID / Settings…
+                  Open Model Settings…
                 </button>
               </div>
             )}
