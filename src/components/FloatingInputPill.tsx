@@ -426,23 +426,21 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             : undefined
         }
         aria-label={!isExpanded ? t.askRabbitPlaceholder : undefined}
-        className={`pointer-events-auto liquid-glass-pill water-ripple-overlay morph-pill-transition ${
-          isStreaming ? 'water-ripple-active' : ''
-        } ${
+        className={`pointer-events-auto relative liquid-glass-pill morph-pill-transition ${
           isExpanded
             ? `w-full max-w-[740px] ${useRoundedBox ? 'rounded-[22px]' : 'rounded-full'}`
             : 'w-[164px] max-w-[172px] h-[42px] rounded-full cursor-pointer hover:scale-[1.03] active:scale-[0.97]'
         }`}
       >
         {!isExpanded ? (
-          <div className="h-[42px] px-3.5 flex items-center justify-center gap-2 select-none">
+          <div className="relative z-10 h-[42px] px-3.5 flex items-center justify-center gap-2 select-none">
             <RabbitLogo size={18} isThinking={isStreaming} />
             <span className="text-xs font-medium text-neutral-800 dark:text-neutral-100 whitespace-nowrap truncate">
               {wakeWordEnabled ? t.heyRabbitPlaceholder : t.askRabbitShort}
             </span>
           </div>
         ) : (
-          <div className="w-full">
+          <div className="relative z-10 w-full">
             {/* Attachment Preview Strip */}
             {attachments.length > 0 && (
               <div className="flex items-center gap-1.5 px-3 pt-2 pb-1 overflow-x-auto">

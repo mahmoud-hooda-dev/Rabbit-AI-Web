@@ -66,6 +66,7 @@ import { SidebarDrawer } from './components/SidebarDrawer';
 import { AboutTabView } from './components/AboutTabView';
 import { RabbitLiveMap } from './components/RabbitLiveMap';
 import { TripReceiptCard } from './components/TripReceiptCard';
+import { WaterWaveBackground } from './components/WaterWaveBackground';
 import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
 import {
   GoogleAuthModal,
@@ -2348,8 +2349,15 @@ export default function App() {
   );
 
   return (
-    <div className="w-full h-[100dvh] flex flex-col overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
-      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+    <div className="relative w-full h-[100dvh] flex flex-col overflow-hidden bg-[#ECEEF2] dark:bg-[#000000] text-[#141517] dark:text-[#F4F4F5] transition-colors duration-200">
+      {/* Continuous 60fps Water-Wave Background strictly behind all UI panels */}
+      <WaterWaveBackground
+        isDark={isDark}
+        isRevealed={introPhase === 'materialize' || introPhase === 'idle'}
+        paused={activeTab === 'map'}
+      />
+
+      <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
         {/* Automatic Offline Mode Banner */}
         {!isOnline && (
           <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-2 shadow-md">
