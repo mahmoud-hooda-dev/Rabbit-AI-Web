@@ -207,7 +207,8 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
   return (
     <div
       ref={containerRef}
-      className="relative w-full flex justify-center pointer-events-none bg-transparent"
+      style={{ background: 'transparent', backdropFilter: 'none', WebkitBackdropFilter: 'none', transform: 'none' }}
+      className="relative w-full max-w-full flex justify-center pointer-events-none bg-transparent touch-manipulation"
     >
       {/* Hidden File Input */}
       <input
@@ -426,7 +427,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
             : undefined
         }
         aria-label={!isExpanded ? t.askRabbitPlaceholder : undefined}
-        className={`pointer-events-auto relative liquid-glass-pill morph-pill-transition ${
+        className={`pointer-events-auto relative max-w-full touch-manipulation liquid-glass-pill morph-pill-transition ${
           isExpanded
             ? `w-full max-w-[740px] ${useRoundedBox ? 'rounded-[22px]' : 'rounded-full'}`
             : 'w-[164px] max-w-[172px] h-[42px] rounded-full cursor-pointer hover:scale-[1.03] active:scale-[0.97]'
@@ -496,10 +497,10 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                 title="Tools, Create Image, AI Model & attachments"
                 aria-label="Open tools, create image, AI model, and attachments menu"
                 aria-expanded={menuOpen}
-                className={`spring-tap relative h-8 w-8 flex items-center justify-center rounded-full shrink-0 ${
+                className={`spring-tap relative h-8 w-8 flex items-center justify-center rounded-full shrink-0 touch-manipulation ${
                   menuOpen
                     ? 'bg-neutral-900 text-white dark:bg-white dark:text-black rotate-45'
-                    : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
+                    : 'bg-transparent text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
                 }`}
               >
                 <Plus className="w-4 h-4" />
@@ -535,20 +536,20 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                       : t.askRabbitPlaceholder
                 }
                 aria-label={t.askRabbitPlaceholder}
-                style={{ height: '34px', maxHeight: '108px' }}
-                className="flex-1 min-w-0 resize-none bg-transparent py-[5px] px-1 text-[13.5px] sm:text-sm leading-[24px] text-neutral-950 dark:text-neutral-50 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none overflow-y-auto transition-[height] duration-150 ease-out"
+                style={{ height: '34px', maxHeight: '108px', fontSize: '16px', touchAction: 'manipulation' }}
+                className="flex-1 min-w-0 resize-none bg-transparent py-[5px] px-1 text-base placeholder:text-base leading-[24px] text-neutral-950 dark:text-neutral-50 placeholder:text-neutral-500 dark:placeholder:text-neutral-400 focus:outline-none overflow-y-auto transition-[height] duration-150 ease-out touch-manipulation"
               />
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 shrink-0 bg-transparent">
                 <button
                   type="button"
                   onClick={onToggleDictation}
                   title={isDictating ? 'Stop voice input' : 'Voice-to-text microphone'}
                   aria-label={isDictating ? 'Stop voice input' : 'Voice-to-text microphone'}
-                  className={`spring-tap h-8 w-8 flex items-center justify-center rounded-full ${
+                  className={`spring-tap h-8 w-8 flex items-center justify-center rounded-full touch-manipulation ${
                     isDictating
                       ? 'bg-neutral-900 text-white dark:bg-white dark:text-black animate-pulse'
-                      : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
+                      : 'bg-transparent text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
                   }`}
                 >
                   {isDictating ? (
@@ -564,7 +565,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                     onClick={onStop}
                     title="Stop generating"
                     aria-label="Stop generating"
-                    className="spring-tap h-8 w-8 flex items-center justify-center rounded-full bg-neutral-900 text-white dark:bg-white dark:text-black hover:opacity-90"
+                    className="spring-tap h-8 w-8 flex items-center justify-center rounded-full touch-manipulation bg-neutral-900 text-white dark:bg-white dark:text-black hover:opacity-90"
                   >
                     <Square className="w-3 h-3 fill-current" />
                   </button>
@@ -575,10 +576,10 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                     disabled={!canSend}
                     title="Send message"
                     aria-label="Send message"
-                    className={`spring-tap h-8 w-8 flex items-center justify-center rounded-full ${
+                    className={`spring-tap h-8 w-8 flex items-center justify-center rounded-full touch-manipulation ${
                       canSend
                         ? 'bg-neutral-900 text-white dark:bg-white dark:text-black hover:scale-[1.03]'
-                        : 'bg-neutral-300/60 text-neutral-500 dark:bg-white/10 dark:text-neutral-500 cursor-not-allowed'
+                        : 'bg-transparent text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
                     }`}
                   >
                     <SendHorizontal className="w-3.5 h-3.5" />
