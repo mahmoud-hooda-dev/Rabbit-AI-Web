@@ -26,59 +26,69 @@ interface RabbitModelBackendSpec {
 const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
   'rabbit-helium': {
     displayName: 'Rabbit Helium',
-    primaryModels: ['gemini-2.5-flash-lite', 'gemini-2.5-flash'],
+    primaryModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     temperature: 0.5,
     disableThinking: true,
-    firstTokenTimeoutMs: 8000,
+    firstTokenTimeoutMs: 7000,
     modeInstruction:
-      'Active Mode: Rabbit Helium (Fastest). Give ultra-crisp, immediate, accurate answers with zero fluff.',
+      'Active Mode: Rabbit Helium (INSTANT). Give ultra-crisp, immediate, accurate answers with zero fluff.',
   },
   'rabbit-hop-3': {
     displayName: 'Rabbit Hop 3',
-    primaryModels: ['gemini-2.5-flash'],
+    primaryModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
     temperature: 0.7,
-    disableThinking: true,
-    firstTokenTimeoutMs: 10000,
+    disableThinking: false,
+    firstTokenTimeoutMs: 8500,
     modeInstruction:
-      'Active Mode: Rabbit Hop 3 (Balanced & Smart). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
+      'Active Mode: Rabbit Hop 3 (BALANCED). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
   },
   'rabbit-neon': {
     displayName: 'Rabbit Neon',
-    primaryModels: ['gemini-2.5-flash'],
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
     temperature: 0.9,
-    disableThinking: true,
-    firstTokenTimeoutMs: 10000,
+    disableThinking: false,
+    firstTokenTimeoutMs: 9500,
     modeInstruction:
-      'Active Mode: Rabbit Neon (Creative & Writing). Bring vivid imagination, crisp storytelling, fresh brainstorming, and expressive tone tailored to the user.',
+      'Active Mode: Rabbit Neon (CREATIVE). Bring vivid imagination, crisp storytelling, fresh brainstorming, and expressive tone tailored to the user.',
   },
   'rabbit-carbon': {
     displayName: 'Rabbit Carbon',
-    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
     temperature: 0.35,
     disableThinking: false,
-    firstTokenTimeoutMs: 12000,
+    firstTokenTimeoutMs: 9500,
     modeInstruction:
-      'Active Mode: Rabbit Carbon (Deep Coding & Precision). Break down complex math, debugging, and software architecture step by step. Produce clean, complete, bug-free code, verify edge cases, and anticipate follow-up engineering needs.',
+      'Active Mode: Rabbit Carbon (PRO CODE). Break down complex code, math, debugging, and software architecture with technical precision. Produce clean, complete, bug-free code and verify edge cases.',
   },
   'rabbit-quantum': {
     displayName: 'Rabbit Quantum',
-    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
-    temperature: 0.55,
+    primaryModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    temperature: 0.5,
     disableThinking: false,
-    firstTokenTimeoutMs: 12000,
+    firstTokenTimeoutMs: 9500,
     modeInstruction:
-      'Active Mode: Rabbit Quantum (Advanced Analysis). Perform thorough multi-step reasoning, synthesize evidence clearly, present balanced structured comparisons, and verify facts carefully before answering.',
+      'Active Mode: Rabbit Quantum (DEEP LOGIC). Perform thorough multi-step reasoning, synthesize evidence clearly, present balanced structured comparisons, and verify facts carefully before answering.',
   },
   'rabbit-ultra': {
     displayName: 'Rabbit Ultra Mode',
-    primaryModels: ['gemini-2.5-pro', 'gemini-2.5-flash'],
-    temperature: 0.6,
+    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    temperature: 0.55,
     disableThinking: false,
     fullThinking: true,
-    firstTokenTimeoutMs: 12000,
+    firstTokenTimeoutMs: 10000,
     modeInstruction:
-      'Active Mode: Rabbit Ultra Mode (Maximum Smartivity). Think deeply through every nuance and constraint, decompose multi-part questions step by step, verify calculations and facts carefully, and proactively anticipate useful next steps.',
+      'Active Mode: Rabbit Ultra Mode (MAX SMARTIVITY). Perform deep step-by-step reasoning through every nuance and constraint, verify calculations and facts carefully, and proactively anticipate useful next steps.',
   },
+};
+
+const DISPLAY_NAME_TO_RABBIT_MODEL: Record<string, string> = {
+  'rabbit helium': 'rabbit-helium',
+  'rabbit hop 3': 'rabbit-hop-3',
+  'rabbit neon': 'rabbit-neon',
+  'rabbit carbon': 'rabbit-carbon',
+  'rabbit quantum': 'rabbit-quantum',
+  'rabbit ultra mode': 'rabbit-ultra',
+  'rabbit ultra': 'rabbit-ultra',
 };
 
 const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
@@ -88,17 +98,22 @@ const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
   'gemini-2.5-flash': 'rabbit-hop-3',
   'gemini-3-flash-preview': 'rabbit-hop-3',
   'gemini-2.0-flash': 'rabbit-hop-3',
-  'gemini-3.8-flash': 'rabbit-quantum',
-  'gemini-4-hydrogen': 'rabbit-hop-3',
+  'gemini-3.8-flash': 'rabbit-hop-3',
+  'gemini-4-hydrogen': 'rabbit-carbon',
   'gemini-2.5-pro': 'rabbit-carbon',
   'gemini-3-pro-preview': 'rabbit-carbon',
   'gemini-3.1-pro-preview': 'rabbit-ultra',
-  'gemini-4-carbon': 'rabbit-carbon',
-  'gemini-4-neon': 'rabbit-neon',
+  'gemini-4-carbon': 'rabbit-ultra',
+  'gemini-4-neon': 'rabbit-quantum',
   'gemini-4-argon': 'rabbit-ultra',
 };
 
-const UNIVERSAL_FALLBACK_BACKEND_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+const UNIVERSAL_FALLBACK_BACKEND_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-helium',
+] as const;
 const searchQuotaCooldownByKey = new Map<string, number>();
 const modelCooldownByKey = new Map<string, number>();
 
@@ -249,13 +264,13 @@ app.post('/api/title', async (req, res) => {
         : '';
     const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
 
-    const candidateModels = ['gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'];
     for (const m of candidateModels) {
       try {
         const response = await ai.models.generateContent({
           model: m,
           contents: prompt,
-          config: { maxOutputTokens: 24, thinkingConfig: { thinkingBudget: 0 } },
+          config: { maxOutputTokens: 24 },
         });
         const generated = (response.text || '')
           .replace(/[\r\n]+/g, ' ')
@@ -521,10 +536,13 @@ app.post('/api/chat', async (req, res) => {
 
   const rawRequestedModel =
     (typeof model === 'string' && model.trim()) || DEFAULT_MODEL;
+  const normalizedRequested = rawRequestedModel.toLowerCase();
   const resolvedRabbitId =
     RABBIT_MODEL_CONFIG[rawRequestedModel]
       ? rawRequestedModel
-      : LEGACY_TO_RABBIT_MODEL[rawRequestedModel] || DEFAULT_MODEL;
+      : DISPLAY_NAME_TO_RABBIT_MODEL[normalizedRequested] ||
+        LEGACY_TO_RABBIT_MODEL[rawRequestedModel] ||
+        DEFAULT_MODEL;
   const rabbitSpec = RABBIT_MODEL_CONFIG[resolvedRabbitId] ?? RABBIT_MODEL_CONFIG[DEFAULT_MODEL];
   const selectedModel = resolvedRabbitId;
   const isCustomUnlistedModel = false;
@@ -726,11 +744,6 @@ app.post('/api/chat', async (req, res) => {
         parts: buildGenerateContentParts(msg),
       }));
 
-      const isFlashFamily =
-        targetModel === 'gemini-2.5-flash' || targetModel === 'gemini-2.5-flash-lite';
-      const shouldDisableThinking =
-        isFlashFamily && (rabbitSpec.disableThinking || !rabbitSpec.fullThinking);
-
       const stream = await runWithTimeout(
         ai.models.generateContentStream({
           model: targetModel,
@@ -738,7 +751,6 @@ app.post('/api/chat', async (req, res) => {
           config: {
             systemInstruction,
             temperature: rabbitSpec.temperature,
-            ...(shouldDisableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
             ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
           },
         }),
@@ -805,9 +817,10 @@ app.post('/api/chat', async (req, res) => {
     };
 
     const runSingleModelAttempt = async (targetModel: string, enableSearchTool: boolean) => {
-      const isProModel = targetModel === 'gemini-2.5-pro';
-      const attemptTimeoutMs = isProModel
-        ? 12000
+      const isHeavyModel =
+        targetModel === 'gemini-4-carbon' || targetModel === 'gemini-4-neon';
+      const attemptTimeoutMs = isHeavyModel
+        ? 9500
         : enableSearchTool
           ? 5500
           : rabbitSpec.firstTokenTimeoutMs;
@@ -874,8 +887,18 @@ app.post('/api/chat', async (req, res) => {
         failedModelName = candidateModel;
         const parsed = parseCleanGeminiError(modelErr);
 
-        if (parsed.code === 'AUTH' || streamedChars > 0) {
+        const rawErrStr = modelErr instanceof Error ? modelErr.message.toLowerCase() : '';
+        const isInvalidApiKey =
+          rawErrStr.includes('api_key_invalid') || rawErrStr.includes('api key not valid');
+
+        if (isInvalidApiKey || streamedChars > 0) {
           throw modelErr;
+        }
+
+        if (parsed.code === 'AUTH') {
+          // Model-level 403/permission denial -> cool down this model and immediately fall back
+          modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 10 * 60 * 1000);
+          continue;
         }
 
         if (parsed.code === 'RATE_LIMIT' || parsed.code === 'UPSTREAM') {
@@ -884,19 +907,12 @@ app.post('/api/chat', async (req, res) => {
         }
 
         if (parsed.code === 'MODEL_NOT_FOUND') {
-          if (isCustomUnlistedModel) {
-            throw modelErr;
-          }
-          // Silently skip deprecated/unavailable fallback models in rotation
           modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 10 * 60 * 1000);
           continue;
         }
 
-        // Timeout / transient failure on a fallback model -> rotate to next fast model
-        if (!isCustomUnlistedModel) {
-          continue;
-        }
-        throw modelErr;
+        // Timeout / transient failure -> immediately rotate to next fallback model
+        continue;
       }
     }
 

@@ -2156,7 +2156,7 @@ export default function App() {
           WebkitBackdropFilter: 'none',
           ...(introPhase === 'materialize' ? {} : { transform: 'none' }),
         }}
-        className={`pointer-events-none absolute bottom-0 left-0 right-0 z-30 bg-transparent px-3 sm:px-5 max-w-full pb-safe pt-1 ${introClass()}`}
+        className={`ask-bar-footer pointer-events-none absolute bottom-0 left-0 right-0 z-30 bg-transparent max-w-full pb-safe pt-1 ${introClass()}`}
       >
         <FloatingInputPill
           value={inputValue}
@@ -2368,6 +2368,7 @@ export default function App() {
       <WaterWaveBackground
         isDark={isDark}
         isRevealed={introPhase === 'materialize' || introPhase === 'idle'}
+        isChatActive={messages.length > 0}
         paused={activeTab === 'map'}
       />
 

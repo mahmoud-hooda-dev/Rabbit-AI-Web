@@ -43,6 +43,7 @@ import {
   type UITranslations,
 } from '../i18n';
 import { RabbitLogo } from './RabbitLogo';
+import { ModelBadgeIcon, getModelVisualSpec } from './ModelBadgeIcon';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -330,9 +331,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             Choose the Rabbit AI mode best suited for your task. Pro modes automatically fall back to fast streaming if busy.
           </p>
 
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             {GEMINI_MODEL_PRESETS.map((preset) => {
               const isSelected = selectedModel === preset.id;
+              const spec = getModelVisualSpec(preset.id);
               return (
                 <button
                   key={preset.id}
@@ -341,36 +343,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     setUseCustomMode(false);
                     onChangeModel(preset.id);
                   }}
-                  className={`spring-tap w-full min-h-[42px] px-3 py-1.5 rounded-xl flex items-center justify-between gap-2 text-left ${
+                  className={`spring-tap w-full min-h-[50px] px-3 py-2 rounded-2xl flex items-center gap-2.5 text-left transition-all ${
                     isSelected
-                      ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
-                      : 'bg-black/[0.05] dark:bg-white/[0.06] text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.08] dark:hover:bg-white/[0.10]'
+                      ? `${spec.activeRowClass} text-neutral-950 dark:text-white`
+                      : 'bg-black/[0.04] dark:bg-white/[0.05] border border-transparent text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.07] dark:hover:bg-white/[0.08]'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold flex items-center gap-1.5 flex-wrap">
-                      <span>{preset.name}</span>
+                  <ModelBadgeIcon modelId={preset.id} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold flex items-center justify-between gap-2">
+                      <span className="truncate">{preset.name}</span>
                       <span
-                        className={`text-[9.5px] font-medium px-1.5 py-0.5 rounded-md ${
-                          isSelected
-                            ? 'bg-white/15 text-white dark:bg-black/10 dark:text-black'
-                            : 'bg-black/[0.06] dark:bg-white/[0.08] text-neutral-600 dark:text-neutral-300'
-                        }`}
+                        className={`text-[9px] font-bold tracking-wider uppercase px-2 py-0.5 rounded-full shrink-0 ${spec.pillClass}`}
                       >
                         {preset.badge}
                       </span>
                     </div>
-                    <div
-                      className={`text-[10px] mt-0.5 ${
-                        isSelected
-                          ? 'text-neutral-300 dark:text-neutral-600'
-                          : 'text-neutral-500 dark:text-neutral-400'
-                      }`}
-                    >
+                    <div className="text-[10.5px] mt-0.5 text-neutral-500 dark:text-neutral-400 line-clamp-1">
                       {preset.description}
                     </div>
                   </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                  {isSelected && (
+                    <Check className={`w-4 h-4 shrink-0 ${spec.checkClass}`} />
+                  )}
                 </button>
               );
             })}

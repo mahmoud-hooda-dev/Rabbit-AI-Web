@@ -85,6 +85,7 @@ export function isOwnerEmail(email?: string | null): boolean {
 export interface GeminiModelPreset {
   id: RabbitModelId;
   name: string;
+  shortName: string;
   badge: string;
   description: string;
   tier: 'fast' | 'balanced' | 'creative' | 'pro';
@@ -95,44 +96,50 @@ export const GEMINI_MODEL_PRESETS: GeminiModelPreset[] = [
   {
     id: 'rabbit-helium',
     name: 'Rabbit Helium',
-    badge: 'Fastest',
-    description: 'Instant, lightweight everyday answers with zero delay.',
+    shortName: 'Helium',
+    badge: 'INSTANT',
+    description: 'Ultra-fast everyday replies with near-zero latency.',
     tier: 'fast',
   },
   {
     id: 'rabbit-hop-3',
     name: 'Rabbit Hop 3',
-    badge: 'Default',
-    description: 'High-speed reasoning, local knowledge, and natural conversation.',
+    shortName: 'Hop 3',
+    badge: 'BALANCED',
+    description: 'Smart daily reasoning, local context & natural chat.',
     tier: 'balanced',
     isDefault: true,
   },
   {
     id: 'rabbit-neon',
     name: 'Rabbit Neon',
-    badge: 'Creative',
-    description: 'Expressive brainstorming, writing, and ideation.',
+    shortName: 'Neon',
+    badge: 'CREATIVE',
+    description: 'Expressive writing, fresh ideas & vivid brainstorming.',
     tier: 'creative',
   },
   {
     id: 'rabbit-carbon',
     name: 'Rabbit Carbon',
-    badge: 'Deep Coding',
-    description: 'Structured logic, math, software architecture, and clean code.',
+    shortName: 'Carbon',
+    badge: 'PRO CODE',
+    description: 'Precision coding, math, debugging & architecture.',
     tier: 'pro',
   },
   {
     id: 'rabbit-quantum',
     name: 'Rabbit Quantum',
-    badge: 'Analysis',
-    description: 'Multi-step problem solving, research synthesis, and comparisons.',
+    shortName: 'Quantum',
+    badge: 'DEEP LOGIC',
+    description: 'Multi-step analysis, synthesis & tough problem solving.',
     tier: 'pro',
   },
   {
     id: 'rabbit-ultra',
     name: 'Rabbit Ultra Mode',
-    badge: 'Max Smartivity',
-    description: 'Deepest reasoning, full context analysis, and step-by-step thinking.',
+    shortName: 'Ultra',
+    badge: 'MAX SMARTIVITY',
+    description: 'Deepest step-by-step reasoning across every nuance.',
     tier: 'pro',
   },
 ];
@@ -179,6 +186,12 @@ export function getModelDisplayName(modelId: string): string {
   const preset = getModelPreset(modelId);
   if (preset) return preset.name;
   return 'Rabbit Hop 3';
+}
+
+export function getModelShortName(modelId: string): string {
+  const preset = getModelPreset(modelId);
+  if (preset) return preset.shortName;
+  return 'Hop 3';
 }
 
 export function isImageGenerationPrompt(text: string): boolean {
