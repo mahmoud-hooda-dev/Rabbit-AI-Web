@@ -26,7 +26,7 @@ interface RabbitModelBackendSpec {
 const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
   'rabbit-helium': {
     displayName: 'Rabbit Helium',
-    primaryModels: ['gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    primaryModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
     temperature: 0.5,
     disableThinking: true,
     firstTokenTimeoutMs: 7000,
@@ -35,25 +35,25 @@ const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
   },
   'rabbit-hop-3': {
     displayName: 'Rabbit Hop 3',
-    primaryModels: ['gemini-3.8-flash', 'gemini-3.5-flash-lite'],
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     temperature: 0.7,
     disableThinking: false,
-    firstTokenTimeoutMs: 8500,
+    firstTokenTimeoutMs: 9000,
     modeInstruction:
       'Active Mode: Rabbit Hop 3 (BALANCED). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
   },
   'rabbit-neon': {
     displayName: 'Rabbit Neon',
-    primaryModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     temperature: 0.9,
     disableThinking: false,
-    firstTokenTimeoutMs: 9500,
+    firstTokenTimeoutMs: 9000,
     modeInstruction:
       'Active Mode: Rabbit Neon (CREATIVE). Bring vivid imagination, crisp storytelling, fresh brainstorming, and expressive tone tailored to the user.',
   },
   'rabbit-carbon': {
     displayName: 'Rabbit Carbon',
-    primaryModels: ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     temperature: 0.35,
     disableThinking: false,
     firstTokenTimeoutMs: 9500,
@@ -62,7 +62,7 @@ const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
   },
   'rabbit-quantum': {
     displayName: 'Rabbit Quantum',
-    primaryModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    primaryModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
     temperature: 0.5,
     disableThinking: false,
     firstTokenTimeoutMs: 9500,
@@ -71,7 +71,7 @@ const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
   },
   'rabbit-ultra': {
     displayName: 'Rabbit Ultra Mode',
-    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
     temperature: 0.55,
     disableThinking: false,
     fullThinking: true,
@@ -109,10 +109,9 @@ const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
 };
 
 const UNIVERSAL_FALLBACK_BACKEND_MODELS = [
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
   'gemini-4-hydrogen',
-  'gemini-helium',
+  'gemini-3.8-flash',
 ] as const;
 const searchQuotaCooldownByKey = new Map<string, number>();
 const modelCooldownByKey = new Map<string, number>();
@@ -264,7 +263,7 @@ app.post('/api/title', async (req, res) => {
         : '';
     const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
 
-    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-helium', 'gemini-4-hydrogen'];
+    const candidateModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     for (const m of candidateModels) {
       try {
         const response = await ai.models.generateContent({
@@ -819,10 +818,10 @@ app.post('/api/chat', async (req, res) => {
     const runSingleModelAttempt = async (targetModel: string, enableSearchTool: boolean) => {
       const isHeavyModel =
         targetModel === 'gemini-4-carbon' || targetModel === 'gemini-4-neon';
-      const attemptTimeoutMs = isHeavyModel
-        ? 9500
-        : enableSearchTool
-          ? 5500
+      const attemptTimeoutMs = enableSearchTool
+        ? 3500
+        : isHeavyModel
+          ? 7000
           : rabbitSpec.firstTokenTimeoutMs;
 
       await runViaGenerateContent(targetModel, enableSearchTool, attemptTimeoutMs);
@@ -870,7 +869,8 @@ app.post('/api/chat', async (req, res) => {
               parsed.code === 'RATE_LIMIT' ||
               (searchErr instanceof Error && searchErr.message.includes('timed out'))
             ) {
-              searchQuotaCooldownByKey.set(keyBucket, Date.now() + 10 * 60 * 1000);
+              // Avoid hitting exhausted search quota on subsequent turns
+              searchQuotaCooldownByKey.set(keyBucket, Date.now() + 30 * 60 * 1000);
             }
             await runSingleModelAttempt(candidateModel, false);
           } else {
