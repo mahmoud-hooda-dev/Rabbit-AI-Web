@@ -177,7 +177,7 @@ function sanitizeClientErrorMessage(raw: string): {
   if (lower.includes('timed out') || lower.includes('timeout')) {
     return {
       isNotFound: false,
-      message: 'The response took too long to start. Please try again or switch to Rabbit Helium.',
+      message: 'The response took too long to start. Please try again or switch to Rabbit 3.5 Flash.',
     };
   }
 
@@ -1034,7 +1034,7 @@ export default function App() {
           try {
             const imgRes = await fetch('/api/image', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               signal: controller.signal,
               body: JSON.stringify({ prompt: imagePrompt }),
             });
@@ -1811,7 +1811,7 @@ export default function App() {
                 style={introStyle(60)}
                 className={`mt-1.5 text-xs sm:text-sm text-neutral-600 dark:text-neutral-400 max-w-md ${introClass(true)}`}
               >
-                {t.createdByLabel} · {t.poweredByLabel} · {getModelDisplayName(selectedModel)}
+                {t.createdByLabel} · {t.poweredByLabel}
               </p>
 
               {/* Starter Suggestions on Desktop / Large Tablets */}
@@ -1828,7 +1828,7 @@ export default function App() {
                       type="button"
                       onClick={() => void sendMessage(item.prompt)}
                       style={introStyle(120 + cardIdx * 60)}
-                      className={`spring-tap p-3 rounded-2xl liquid-glass hover:bg-white/80 dark:hover:bg-white/[0.08] text-left min-h-[40px] ${introClass()}`}
+                      className={`card-interactive p-3 rounded-2xl liquid-glass hover:bg-white/80 dark:hover:bg-white/[0.08] text-left min-h-[40px] ${introClass()}`}
                     >
                       <div className="text-[11px] font-semibold text-neutral-900 dark:text-neutral-100 mb-0.5">
                         {item.title}
@@ -1852,7 +1852,7 @@ export default function App() {
 
                 if (msg.role === 'user') {
                   return (
-                    <div key={msg.id} className="flex justify-end glass-text-reveal">
+                    <div key={msg.id} className="flex justify-end message-enter-user">
                       <div className="max-w-[84%] sm:max-w-[74%] rounded-2xl px-3.5 py-2 bg-[#E4E7EC] dark:bg-[#131314] text-neutral-950 dark:text-neutral-50 space-y-2">
                         {msg.attachments && msg.attachments.length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
@@ -1978,7 +1978,7 @@ export default function App() {
                 }
 
                 return (
-                  <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3 bg-transparent">
+                  <div key={msg.id} className="flex items-start gap-2.5 sm:gap-3 bg-transparent message-enter-assistant">
                     <div className="shrink-0 mt-0.5">
                       <RabbitLogo size={22} isThinking={isCurrentlyStreaming} />
                     </div>
@@ -2044,7 +2044,7 @@ export default function App() {
 
                       {/* Message Actions: Copy + Speaker (Gemini Neural Voice) + Regenerate */}
                       {msg.content && !isCurrentlyStreaming && (
-                        <div className="flex items-center gap-1 pt-0.5 flex-wrap">
+                        <div className="flex items-center gap-1 pt-0.5 flex-wrap action-bar-enter">
                           <button
                             type="button"
                             onClick={() => void handleCopyMessage(msg.id, msg.content)}
@@ -2052,7 +2052,7 @@ export default function App() {
                             className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
                           >
                             {copiedMsgId === msg.id ? (
-                              <Check className="w-3 h-3" />
+                              <Check className="w-3 h-3 action-pop text-teal-500" />
                             ) : (
                               <Copy className="w-3 h-3" />
                             )}
@@ -2071,14 +2071,14 @@ export default function App() {
                             aria-label={isPlayingThis ? t.stop : t.listen}
                             className={`spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-1 ${
                               isPlayingThis
-                                ? 'bg-neutral-900 text-white dark:bg-white dark:text-black font-medium'
+                                ? 'bg-neutral-900 text-white dark:bg-white dark:text-black font-medium action-pop'
                                 : 'text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white'
                             }`}
                           >
                             {isLoadingAudioThis ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
                             ) : isPlayingThis ? (
-                              <Square className="w-2.5 h-2.5 fill-current" />
+                              <Square className="w-2.5 h-2.5 fill-current animate-pulse" />
                             ) : (
                               <Volume2 className="w-3 h-3" />
                             )}
@@ -2096,7 +2096,7 @@ export default function App() {
                               type="button"
                               onClick={() => void handleRegenerateLast()}
                               aria-label={t.regenerate}
-                              className="spring-tap min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
+                              className="spring-tap action-spin-hover min-h-[30px] px-2 py-0.5 rounded-lg text-[11px] text-neutral-500 dark:text-neutral-400 hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-900 dark:hover:text-white flex items-center gap-1"
                             >
                               <RotateCcw className="w-3 h-3" />
                               <span>{t.regenerate}</span>
@@ -2131,7 +2131,7 @@ export default function App() {
       {/* Voice / Audio Notice Toast floating cleanly above pill */}
       {(voice.voiceError || audioErrorNotice) && (
         <div className="pointer-events-none absolute bottom-16 left-0 right-0 z-30 px-4">
-          <div className="pointer-events-auto max-w-md mx-auto px-3 py-1.5 rounded-2xl liquid-glass-strong text-[11px] text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-2">
+          <div className="banner-slide-in pointer-events-auto max-w-md mx-auto px-3 py-1.5 rounded-2xl liquid-glass-strong text-[11px] text-neutral-800 dark:text-neutral-200 flex items-center justify-between gap-2">
             <span className="truncate">{voice.voiceError || audioErrorNotice}</span>
             <button
               type="button"
@@ -2375,7 +2375,7 @@ export default function App() {
       <div className="relative z-10 flex-1 min-h-0 flex overflow-hidden">
         {/* Automatic Offline Mode Banner */}
         {!isOnline && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-2 shadow-md">
+          <div className="banner-slide-in fixed top-14 left-1/2 -translate-x-1/2 z-50 px-3 py-1 rounded-full liquid-glass-strong text-[11px] font-medium flex items-center gap-2 shadow-md">
             <WifiOff className="w-3.5 h-3.5 text-amber-500 shrink-0" />
             <span className="whitespace-nowrap">{t.offlineBanner}</span>
             {activeTab !== 'map' && (

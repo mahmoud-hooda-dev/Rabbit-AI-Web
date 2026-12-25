@@ -45,7 +45,7 @@ export async function POST(request: Request): Promise<Response> {
         : '';
     const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
 
-    for (const m of ['gemini-3.5-flash-lite', 'gemini-3-flash-preview']) {
+    for (const m of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
       try {
         const res = await ai.models.generateContent({
           model: m,

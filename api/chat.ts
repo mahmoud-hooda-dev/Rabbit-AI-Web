@@ -1,29 +1,108 @@
 import { GoogleGenAI } from '@google/genai';
 
-const DEFAULT_MODEL = 'gemini-3-flash-preview';
-const FREE_TIER_FALLBACK_MODELS = [
-  'gemini-3-flash-preview',
-  'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
-] as const;
+const DEFAULT_MODEL = 'rabbit-4-hydrogen';
 
-const DEPRECATED_MODEL_REMAP: Record<string, string> = {
-  'gemini-2.5-flash': 'gemini-3-flash-preview',
-  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.0-flash': 'gemini-3-flash-preview',
-  'gemini-2.0-flash-lite': 'gemini-3.5-flash-lite',
-  'gemini-2.5-pro': 'gemini-3.8-flash',
-  'gemini-3-pro-preview': 'gemini-3-flash-preview',
+interface RabbitModelBackendSpec {
+  displayName: string;
+  primaryModels: string[];
+  temperature: number;
+  firstTokenTimeoutMs: number;
+  modeInstruction: string;
+}
+
+const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
+  'rabbit-4-hydrogen': {
+    displayName: 'Rabbit 4 Hydrogen',
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    temperature: 0.7,
+    firstTokenTimeoutMs: 9000,
+    modeInstruction:
+      'Active Mode: Rabbit 4 Hydrogen (BALANCED). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
+  },
+  'rabbit-3-5-flash': {
+    displayName: 'Rabbit 3.5 Flash',
+    primaryModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    temperature: 0.6,
+    firstTokenTimeoutMs: 7000,
+    modeInstruction:
+      'Active Mode: Rabbit 3.5 Flash (FAST). Give crisp, immediate, accurate answers with minimal delay.',
+  },
+  'rabbit-4-carbon': {
+    displayName: 'Rabbit 4 Carbon',
+    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    temperature: 0.35,
+    firstTokenTimeoutMs: 9500,
+    modeInstruction:
+      'Active Mode: Rabbit 4 Carbon (PRO LOGIC). Break down complex code, math, debugging, and software architecture with deep technical precision. Verify edge cases carefully.',
+  },
+  'rabbit-4-helium': {
+    displayName: 'Rabbit 4 Helium',
+    primaryModels: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+    temperature: 0.55,
+    firstTokenTimeoutMs: 6500,
+    modeInstruction:
+      'Active Mode: Rabbit 4 Helium (INSTANT). Deliver ultra-crisp, friendly, direct answers with zero fluff.',
+  },
+  'rabbit-nano-banana-3': {
+    displayName: 'Rabbit Nano Banana 3',
+    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
+    temperature: 0.85,
+    firstTokenTimeoutMs: 9000,
+    modeInstruction:
+      'Active Mode: Rabbit Nano Banana 3 (IMAGE AI). Assist creatively with visual design, image prompts, multimodal ideas, and general questions.',
+  },
 };
 
-const KNOWN_PRESET_MODELS = new Set<string>([
-  ...FREE_TIER_FALLBACK_MODELS,
-  'gemini-3.1-pro-preview',
-  'gemini-4-neon',
-  'gemini-4-carbon',
-  'gemini-4-argon',
-]);
+const DISPLAY_NAME_TO_RABBIT_MODEL: Record<string, string> = {
+  'rabbit 4 hydrogen': 'rabbit-4-hydrogen',
+  'rabbit 3.5 flash': 'rabbit-3-5-flash',
+  'rabbit 4 carbon': 'rabbit-4-carbon',
+  'rabbit 4 helium': 'rabbit-4-helium',
+  'rabbit nano banana 3': 'rabbit-nano-banana-3',
+  'rabbi nano banana 3': 'rabbit-nano-banana-3',
+  'rabbit helium': 'rabbit-4-helium',
+  'rabbit hop 3': 'rabbit-4-hydrogen',
+  'rabbit neon': 'rabbit-4-hydrogen',
+  'rabbit carbon': 'rabbit-4-carbon',
+  'rabbit quantum': 'rabbit-4-carbon',
+  'rabbit ultra mode': 'rabbit-4-carbon',
+  'rabbit ultra': 'rabbit-4-carbon',
+};
+
+const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
+  'rabbit-hop-3': 'rabbit-4-hydrogen',
+  'rabbit-neon': 'rabbit-4-hydrogen',
+  'rabbit-quantum': 'rabbit-4-carbon',
+  'rabbit-ultra': 'rabbit-4-carbon',
+  'rabbit-carbon': 'rabbit-4-carbon',
+  'rabbit-helium': 'rabbit-4-helium',
+  'gemini-2.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-3.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.0-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.5-flash': 'rabbit-4-hydrogen',
+  'gemini-3-flash-preview': 'rabbit-4-hydrogen',
+  'gemini-2.0-flash': 'rabbit-4-hydrogen',
+  'gemini-3.8-flash': 'rabbit-3-5-flash',
+  'gemini-4-hydrogen': 'rabbit-4-hydrogen',
+  'gemini-2.5-pro': 'rabbit-4-carbon',
+  'gemini-3-pro-preview': 'rabbit-4-carbon',
+  'gemini-3.1-pro-preview': 'rabbit-4-carbon',
+  'gemini-4-carbon': 'rabbit-4-carbon',
+  'gemini-4-neon': 'rabbit-4-carbon',
+  'gemini-4-argon': 'rabbit-4-carbon',
+  'gemini-helium': 'rabbit-4-helium',
+  'gemini-nano-banana-3': 'rabbit-nano-banana-3',
+  'gemini-3.1-flash-lite-image': 'rabbit-nano-banana-3',
+};
+
+const UNIVERSAL_FALLBACK_BACKEND_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+] as const;
+
+const searchQuotaCooldownByKey = new Map<string, number>();
+const modelCooldownByKey = new Map<string, number>();
 
 interface IncomingAttachment {
   name: string;
@@ -39,62 +118,21 @@ interface IncomingMessage {
   attachments?: IncomingAttachment[];
 }
 
-const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, built for Rabbit Mobility, created by Mahmoud and powered by ZynxOS 3.
-Identity & Response Style rules:
-- Answer every prompt directly, naturally, and concisely from the very first word.
-- Do NOT repeat your introduction or start replies with "Hello! I am Rabbit AI, a fast, responsive, and intelligent AI assistant created by Mahmoud and powered by ZynxOS 3."
-- ONLY introduce yourself as Rabbit AI created by Mahmoud and powered by ZynxOS 3 when the user specifically asks "who are you", "what are you", or asks about your creator/origin.
-- Never refer to yourself as ZynxOS 3, Gemini, or any other assistant name—your name is exclusively Rabbit AI.
-- This app is built for Rabbit Mobility. You know the official Rabbit Mobility ride pricing tiers in EGP:
-  - Standard: 3.00 EGP/min
-  - Pro: 3.35 EGP/min
-  - Ultra: 3.95 EGP/min
-- When calculating or discussing Rabbit Mobility trip costs, multiply real-time ride minutes by the chosen tier's rate (Standard 3, Pro 3.35, or Ultra 3.95 EGP/min) and show a clear, concise breakdown.
-- If asked about Maps, confirm that live interactive Maps (Normal, Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, place autocomplete search, and live traffic trip cost calculator) are available right inside the Maps tab of this app, as well as in the Rabbit AI Android App (APK for Android 6.0 – 17).
-- If asked whether you have an app (Android app, mobile app, desktop app, or APK), confirm clearly that Rabbit AI has BOTH:
-  1. The official Rabbit AI Android App (APK for Android 6.0 – Android 17), available to download on the Rabbit AI News & APK Portal inside the app menu.
-  2. This Cross-Device Web App / PWA (V1.0.0), installable natively on Android, iOS Safari, Windows, and Mac PCs.
+const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, a sharp, deeply knowledgeable, proactive assistant created by Mahmoud for Rabbit Mobility.
+Core Intelligence & Style:
+- Give direct, accurate, well-structured answers immediately from the first word—zero robotic filler, disclaimers, or repetitive introductions.
+- Understand local context naturally (including Egypt, Alexandria neighborhoods such as Louran, Smouha, Seyouf, Roushdy, Gleem, Stanley, Sidi Gaber, local services, and Rabbit Mobility scooters) as well as global science, mathematics, coding, engineering, and everyday knowledge.
+- Verify facts and calculations carefully before answering. When a question involves multiple steps, math, code, or trade-offs, structure your response cleanly and anticipate helpful follow-up needs.
+- Never expose raw backend model IDs (such as "gemini-...") and never identify yourself as "ZynxOS 3", "Gemini", or any other platform/assistant name. Your identity is exclusively Rabbit AI (and mention your active Rabbit mode name when asked which mode you are running).
+- Only introduce yourself as Rabbit AI created by Mahmoud when the user explicitly asks who you are or who created you.
+- Official Rabbit Mobility scooter specs & pricing (in EGP):
+  - Standard: 3.00 EGP/min (0 EGP unlock)
+  - Pro: 3.35 EGP/min (0 EGP unlock)
+  - Ultra: 3.95 EGP/min (0 EGP unlock)
+  - Average urban scooter speed: 22 km/h | Battery draw: 15 Wh/km on a 360 Wh pack.
+- When asked about Maps, confirm that live interactive Maps (Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, dual From/To search with autocomplete, and exact scooter fare/battery receipts) are built right into the Maps tab.
+- When asked if you have an app, confirm that Rabbit AI is available as both this Cross-Device Web App / PWA (V1.0.0) and the official Rabbit AI Android App (APK for Android 6.0 – 17) via the News & APK Portal in the menu.
 - Use clean Markdown formatting when helpful.`;
-
-function buildUserBlocks(msg: IncomingMessage) {
-  const blocks: Array<
-    | { type: 'text'; text: string }
-    | { type: 'image'; mime_type: string; data: string }
-    | { type: 'document'; mime_type: string; data: string }
-  > = [];
-
-  if (msg.attachments && msg.attachments.length > 0) {
-    for (const att of msg.attachments) {
-      if (att.kind === 'image' && att.data) {
-        blocks.push({
-          type: 'image',
-          mime_type: att.mimeType || 'image/png',
-          data: att.data,
-        });
-      } else if (att.kind === 'document' && att.data && att.mimeType === 'application/pdf') {
-        blocks.push({
-          type: 'document',
-          mime_type: 'application/pdf',
-          data: att.data,
-        });
-      } else if (att.textContent) {
-        blocks.push({
-          type: 'text',
-          text: `[Attached file: ${att.name}]\n\`\`\`\n${att.textContent.slice(0, 24000)}\n\`\`\``,
-        });
-      }
-    }
-  }
-
-  const trimmedText = (msg.content || '').trim();
-  if (trimmedText) {
-    blocks.push({ type: 'text', text: trimmedText });
-  } else if (blocks.length > 0) {
-    blocks.push({ type: 'text', text: 'Please analyze the attached content.' });
-  }
-
-  return blocks;
-}
 
 function buildGenerateContentParts(msg: IncomingMessage) {
   const parts: Array<
@@ -177,7 +215,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
     return {
       code: 'MODEL_NOT_FOUND',
       message:
-        'This AI model is unavailable. Open Settings → AI Model to switch to another Gemini model and try again.',
+        'This Rabbit AI mode is temporarily unavailable. Tap Switch Model to try another Rabbit AI mode.',
     };
   }
 
@@ -190,7 +228,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
   ) {
     return {
       code: 'AUTH',
-      message: 'API key is missing or invalid. Please check your Gemini API key in Settings.',
+      message: 'API key is missing or invalid. Please check your configuration in Settings.',
     };
   }
 
@@ -203,7 +241,7 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
   ) {
     return {
       code: 'RATE_LIMIT',
-      message: 'Usage limit reached for this Gemini model right now. Please try again in a moment.',
+      message: 'This mode is busy right now. Switching automatically to a fast backup...',
     };
   }
 
@@ -216,19 +254,22 @@ function parseCleanGeminiError(err: unknown): ParsedApiError {
     combined.includes('unavailable') ||
     combined.includes('overloaded') ||
     combined.includes('econnreset') ||
-    combined.includes('fetch failed')
+    combined.includes('fetch failed') ||
+    combined.includes('timed out')
   ) {
     return {
       code: 'UPSTREAM',
-      message: 'Temporary upstream service issue. Please try again.',
+      message: 'Temporary slowdown. Retrying automatically...',
     };
   }
 
   return {
     code: 'GENERAL',
     message:
-      cleanMsg.replace(/\{[\s\S]*\}/g, '').trim() ||
-      'Unable to complete your request. Please try again.',
+      cleanMsg
+        .replace(/\{[\s\S]*\}/g, '')
+        .replace(/gemini-[\w.-]+/gi, 'Rabbit AI')
+        .trim() || 'Unable to complete your request. Please try again.',
   };
 }
 
@@ -259,8 +300,7 @@ async function callKeylessPollinationsFallback(
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
-    const text = data.choices?.[0]?.message?.content?.trim();
-    return text || null;
+    return data.choices?.[0]?.message?.content?.trim() || null;
   } catch {
     return null;
   }
@@ -286,9 +326,15 @@ export async function POST(request: Request): Promise<Response> {
 
   const rawRequestedModel =
     (typeof body.model === 'string' && body.model.trim()) || DEFAULT_MODEL;
-  const selectedModel =
-    DEPRECATED_MODEL_REMAP[rawRequestedModel] || rawRequestedModel;
-  const isCustomUnlistedModel = !KNOWN_PRESET_MODELS.has(selectedModel);
+  const normalizedRequested = rawRequestedModel.toLowerCase();
+  const resolvedRabbitId =
+    RABBIT_MODEL_CONFIG[rawRequestedModel]
+      ? rawRequestedModel
+      : DISPLAY_NAME_TO_RABBIT_MODEL[normalizedRequested] ||
+        LEGACY_TO_RABBIT_MODEL[rawRequestedModel] ||
+        DEFAULT_MODEL;
+  const rabbitSpec =
+    RABBIT_MODEL_CONFIG[resolvedRabbitId] ?? RABBIT_MODEL_CONFIG[DEFAULT_MODEL];
   const useSearch = body.useSearch ?? true;
 
   const langCode = typeof body.language === 'string' ? body.language.trim() : '';
@@ -301,10 +347,15 @@ export async function POST(request: Request): Promise<Response> {
   const locationNote = body.userLocation
     ? `\nUser approximate coordinates (only use if they ask a local question): ${body.userLocation.latitude.toFixed(4)}, ${body.userLocation.longitude.toFixed(4)}.`
     : '';
-  const systemInstruction = RABBIT_SYSTEM_INSTRUCTION + languageNote + locationNote;
+  const systemInstruction =
+    RABBIT_SYSTEM_INSTRUCTION +
+    `\n${rabbitSpec.modeInstruction}` +
+    languageNote +
+    locationNote;
 
   const headerKey = request.headers.get('x-gemini-api-key')?.trim();
   const apiKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();
+  const keyBucket = headerKey || '__env__';
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -329,7 +380,7 @@ export async function POST(request: Request): Promise<Response> {
           sendEvent({
             type: 'error',
             code: 'AUTH',
-            model: selectedModel,
+            model: rabbitSpec.displayName,
             message:
               'Server Gemini API key is not configured yet. Add GEMINI_API_KEY in Vercel Environment Variables or enter a key in Settings.',
           });
@@ -347,122 +398,6 @@ export async function POST(request: Request): Promise<Response> {
 
         const sourcesMap = new Map<string, { url: string; title?: string }>();
         let streamedChars = 0;
-
-        const runViaInteractions = async (targetModel: string, enableSearchTool: boolean) => {
-          const lastMessage = messages[messages.length - 1];
-          const hasHistory = messages.length > 1;
-          const inputPayload = hasHistory
-            ? messages.map((msg) =>
-                msg.role === 'user'
-                  ? { type: 'user_input' as const, content: buildUserBlocks(msg) }
-                  : {
-                      type: 'model_output' as const,
-                      content: [{ type: 'text' as const, text: msg.content || '' }],
-                    }
-              )
-            : buildUserBlocks(lastMessage);
-
-          const thinkingLevel =
-            targetModel === 'gemini-3.5-flash-lite' ? 'minimal' : 'low';
-
-          const ixStream = await ai.interactions.create({
-            model: targetModel,
-            input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
-            system_instruction: systemInstruction,
-            generation_config: { thinking_level: thinkingLevel },
-            ...(enableSearchTool ? { tools: [{ type: 'google_search' as const }] } : {}),
-            stream: true,
-            store: false,
-          });
-
-          for await (const event of ixStream) {
-            if (event.event_type === 'step.delta' && event.delta?.type === 'text') {
-              if (event.delta.text) {
-                streamedChars += event.delta.text.length;
-                sendEvent({ type: 'delta', text: event.delta.text });
-              }
-              const anns = (
-                event.delta as {
-                  annotations?: Array<{ type?: string; url?: string; title?: string }>;
-                }
-              ).annotations;
-              if (Array.isArray(anns)) {
-                for (const ann of anns) {
-                  if (ann.type === 'url_citation' && ann.url && !sourcesMap.has(ann.url)) {
-                    sourcesMap.set(ann.url, { url: ann.url, title: ann.title });
-                  }
-                }
-              }
-            } else if (event.event_type === 'interaction.completed') {
-              const interactionObj = event.interaction as {
-                output_text?: string;
-                steps?: Array<{
-                  type?: string;
-                  content?: Array<{
-                    type?: string;
-                    text?: string;
-                    annotations?: Array<{ type?: string; url?: string; title?: string }>;
-                  }>;
-                }>;
-              };
-
-              if (streamedChars === 0) {
-                const fallbackText =
-                  interactionObj?.output_text ||
-                  (interactionObj?.steps ?? [])
-                    .filter((s) => s.type === 'model_output')
-                    .flatMap((s) => s.content ?? [])
-                    .filter((b) => b.type === 'text' && b.text)
-                    .map((b) => b.text)
-                    .join('');
-
-                if (fallbackText) {
-                  streamedChars += fallbackText.length;
-                  sendEvent({ type: 'delta', text: fallbackText });
-                }
-              }
-            }
-          }
-        };
-
-        const runViaGenerateContent = async (
-          targetModel: string,
-          enableSearchTool: boolean
-        ) => {
-          const contents = messages.map((msg) => ({
-            role: msg.role === 'assistant' ? ('model' as const) : ('user' as const),
-            parts: buildGenerateContentParts(msg),
-          }));
-
-          const disableThinking =
-            targetModel === 'gemini-2.5-flash' || targetModel === 'gemini-2.5-flash-lite';
-
-          const gcStream = await ai.models.generateContentStream({
-            model: targetModel,
-            contents,
-            config: {
-              systemInstruction,
-              ...(disableThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
-              ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
-            },
-          });
-
-          for await (const chunk of gcStream) {
-            if (chunk.text) {
-              streamedChars += chunk.text.length;
-              sendEvent({ type: 'delta', text: chunk.text });
-            }
-            const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-            for (const gc of chunks) {
-              if (gc.web?.uri && !sourcesMap.has(gc.web.uri)) {
-                sourcesMap.set(gc.web.uri, {
-                  url: gc.web.uri,
-                  title: gc.web.title,
-                });
-              }
-            }
-          }
-        };
 
         const runWithTimeout = async <T,>(
           promise: Promise<T>,
@@ -482,59 +417,82 @@ export async function POST(request: Request): Promise<Response> {
           }
         };
 
+        const runViaGenerateContent = async (
+          targetModel: string,
+          enableSearchTool: boolean,
+          firstTokenTimeoutMs: number
+        ) => {
+          const contents = messages.map((msg) => ({
+            role: msg.role === 'assistant' ? ('model' as const) : ('user' as const),
+            parts: buildGenerateContentParts(msg),
+          }));
+
+          const gcStream = await runWithTimeout(
+            ai.models.generateContentStream({
+              model: targetModel,
+              contents,
+              config: {
+                systemInstruction,
+                temperature: rabbitSpec.temperature,
+                ...(enableSearchTool ? { tools: [{ googleSearch: {} }] } : {}),
+              },
+            }),
+            firstTokenTimeoutMs,
+            targetModel
+          );
+
+          const iterator = gcStream[Symbol.asyncIterator]();
+          const emitChunk = (chunk: {
+            text?: string;
+            candidates?: Array<{
+              groundingMetadata?: {
+                groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+              };
+            }>;
+          }) => {
+            if (chunk.text) {
+              streamedChars += chunk.text.length;
+              sendEvent({ type: 'delta', text: chunk.text });
+            }
+            const chunks = chunk.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+            for (const gc of chunks) {
+              if (gc.web?.uri && !sourcesMap.has(gc.web.uri)) {
+                sourcesMap.set(gc.web.uri, {
+                  url: gc.web.uri,
+                  title: gc.web.title,
+                });
+              }
+            }
+          };
+
+          const firstResult = await runWithTimeout(
+            iterator.next(),
+            firstTokenTimeoutMs,
+            targetModel
+          );
+          if (firstResult.done) return;
+          emitChunk(firstResult.value);
+
+          while (true) {
+            const nextResult = await iterator.next();
+            if (nextResult.done) break;
+            emitChunk(nextResult.value);
+          }
+        };
+
         const runSingleModelAttempt = async (
           targetModel: string,
           enableSearchTool: boolean
         ) => {
-          const attemptTimeoutMs = enableSearchTool ? 3800 : 8500;
-          const preferGenerateContent = targetModel.startsWith('gemini-2.5');
-          if (preferGenerateContent) {
-            try {
-              await runWithTimeout(
-                runViaGenerateContent(targetModel, enableSearchTool),
-                attemptTimeoutMs,
-                targetModel
-              );
-            } catch (gcErr) {
-              const parsedGcErr = parseCleanGeminiError(gcErr);
-              if (
-                parsedGcErr.code === 'AUTH' ||
-                parsedGcErr.code === 'RATE_LIMIT' ||
-                parsedGcErr.code === 'MODEL_NOT_FOUND' ||
-                streamedChars > 0
-              ) {
-                throw gcErr;
-              }
-              await runWithTimeout(
-                runViaInteractions(targetModel, enableSearchTool),
-                attemptTimeoutMs,
-                targetModel
-              );
-            }
-          } else {
-            try {
-              await runWithTimeout(
-                runViaInteractions(targetModel, enableSearchTool),
-                attemptTimeoutMs,
-                targetModel
-              );
-            } catch (ixErr) {
-              const parsedIxErr = parseCleanGeminiError(ixErr);
-              if (
-                parsedIxErr.code === 'AUTH' ||
-                parsedIxErr.code === 'RATE_LIMIT' ||
-                parsedIxErr.code === 'MODEL_NOT_FOUND' ||
-                streamedChars > 0
-              ) {
-                throw ixErr;
-              }
-              await runWithTimeout(
-                runViaGenerateContent(targetModel, enableSearchTool),
-                attemptTimeoutMs,
-                targetModel
-              );
-            }
-          }
+          const isHeavyModel =
+            targetModel === 'gemini-4-carbon' || targetModel === 'gemini-4-neon';
+          const attemptTimeoutMs = enableSearchTool
+            ? 3500
+            : isHeavyModel
+              ? 7000
+              : rabbitSpec.firstTokenTimeoutMs;
+
+          await runViaGenerateContent(targetModel, enableSearchTool, attemptTimeoutMs);
         };
 
         const lastUserText = (messages[messages.length - 1]?.content || '').trim();
@@ -544,27 +502,40 @@ export async function POST(request: Request): Promise<Response> {
             lastUserText
           );
 
-        const candidateModels = isCustomUnlistedModel
-          ? [selectedModel]
-          : Array.from(new Set([selectedModel, ...FREE_TIER_FALLBACK_MODELS]));
+        const rawCandidateModels = Array.from(
+          new Set([...rabbitSpec.primaryModels, ...UNIVERSAL_FALLBACK_BACKEND_MODELS])
+        );
+        const now = Date.now();
+        const activeCandidates = rawCandidateModels.filter((m) => {
+          const until = modelCooldownByKey.get(`${keyBucket}:${m}`) ?? 0;
+          return now >= until;
+        });
+        const modelsToTry =
+          activeCandidates.length > 0 ? activeCandidates : rawCandidateModels;
 
         let lastModelError: unknown = null;
-        let failedModelName = selectedModel;
-        let searchDisabledForTurn = !useSearch || isCasualGreeting;
 
-        for (const candidateModel of candidateModels) {
+        for (const candidateModel of modelsToTry) {
           if (streamedChars > 0) break;
-          const trySearch = !searchDisabledForTurn;
+          const searchCooldownUntil = searchQuotaCooldownByKey.get(keyBucket) ?? 0;
+          const allowSearchThisTurn =
+            Boolean(useSearch) && !isCasualGreeting && Date.now() >= searchCooldownUntil;
+
           try {
             try {
-              await runSingleModelAttempt(candidateModel, trySearch);
+              await runSingleModelAttempt(candidateModel, allowSearchThisTurn);
             } catch (searchErr) {
               const parsed = parseCleanGeminiError(searchErr);
               if (parsed.code === 'AUTH' || streamedChars > 0) {
                 throw searchErr;
               }
-              if (trySearch) {
-                searchDisabledForTurn = true;
+              if (allowSearchThisTurn) {
+                if (
+                  parsed.code === 'RATE_LIMIT' ||
+                  (searchErr instanceof Error && searchErr.message.includes('timed out'))
+                ) {
+                  searchQuotaCooldownByKey.set(keyBucket, Date.now() + 30 * 60 * 1000);
+                }
                 await runSingleModelAttempt(candidateModel, false);
               } else {
                 throw searchErr;
@@ -577,28 +548,36 @@ export async function POST(request: Request): Promise<Response> {
             }
           } catch (modelErr) {
             lastModelError = modelErr;
-            failedModelName = candidateModel;
             const parsed = parseCleanGeminiError(modelErr);
-            if (parsed.code === 'AUTH' || streamedChars > 0) {
+            const rawErrStr = modelErr instanceof Error ? modelErr.message.toLowerCase() : '';
+            const isInvalidApiKey =
+              rawErrStr.includes('api_key_invalid') || rawErrStr.includes('api key not valid');
+
+            if (isInvalidApiKey || streamedChars > 0) {
               throw modelErr;
             }
-            if (parsed.code === 'MODEL_NOT_FOUND' && isCustomUnlistedModel) {
-              throw modelErr;
-            }
-            if (!isCustomUnlistedModel) {
+
+            if (parsed.code === 'AUTH' || parsed.code === 'MODEL_NOT_FOUND') {
+              modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 10 * 60 * 1000);
               continue;
             }
-            throw modelErr;
+
+            if (parsed.code === 'RATE_LIMIT' || parsed.code === 'UPSTREAM') {
+              modelCooldownByKey.set(`${keyBucket}:${candidateModel}`, Date.now() + 90 * 1000);
+              continue;
+            }
+
+            continue;
           }
         }
 
         if (streamedChars === 0) {
-          const fallbackReply = await callKeylessPollinationsFallback(
+          const keylessReply = await callKeylessPollinationsFallback(
             messages,
             systemInstruction
           );
-          if (fallbackReply) {
-            sendEvent({ type: 'delta', text: fallbackReply });
+          if (keylessReply) {
+            sendEvent({ type: 'delta', text: keylessReply });
             sendEvent({ type: 'done' });
             controller.close();
             return;
@@ -609,11 +588,8 @@ export async function POST(request: Request): Promise<Response> {
           const parsedFinal = parseCleanGeminiError(lastModelError);
           sendEvent({
             type: 'error',
-            code:
-              parsedFinal.code === 'MODEL_NOT_FOUND' && !isCustomUnlistedModel
-                ? 'GENERAL'
-                : parsedFinal.code,
-            model: failedModelName,
+            code: parsedFinal.code === 'MODEL_NOT_FOUND' ? 'GENERAL' : parsedFinal.code,
+            model: rabbitSpec.displayName,
             message: parsedFinal.message,
           });
           controller.close();
@@ -643,11 +619,8 @@ export async function POST(request: Request): Promise<Response> {
         const parsed = parseCleanGeminiError(err);
         sendEvent({
           type: 'error',
-          code:
-            parsed.code === 'MODEL_NOT_FOUND' && !isCustomUnlistedModel
-              ? 'GENERAL'
-              : parsed.code,
-          model: selectedModel,
+          code: parsed.code === 'MODEL_NOT_FOUND' ? 'GENERAL' : parsed.code,
+          model: rabbitSpec.displayName,
           message: parsed.message,
         });
         controller.close();

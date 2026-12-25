@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
   Check,
-  ChevronDown,
   ChevronRight,
   FileText,
   Globe,
@@ -17,11 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatAttachment } from '../types';
-import {
-  GEMINI_MODEL_PRESETS,
-  getModelDisplayName,
-  getModelShortName,
-} from '../models';
+import { GEMINI_MODEL_PRESETS, getModelDisplayName } from '../models';
 import type { UITranslations } from '../i18n';
 import { RabbitLogo } from './RabbitLogo';
 import { ModelBadgeIcon, getModelVisualSpec } from './ModelBadgeIcon';
@@ -90,6 +85,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
   const [modelSheetOpen, setModelSheetOpen] = useState(false);
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [isMultiLine, setIsMultiLine] = useState(false);
+  const [sendLaunching, setSendLaunching] = useState(false);
 
   const hasContent =
     value.trim().length > 0 ||
@@ -190,6 +186,8 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
   const handleSubmit = () => {
     if (isStreaming) return;
     if (!value.trim() && attachments.length === 0) return;
+    setSendLaunching(true);
+    window.setTimeout(() => setSendLaunching(false), 380);
     setMenuOpen(false);
     setModelSheetOpen(false);
     setModelPickerOpen(false);
@@ -197,7 +195,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
     onSend();
     window.setTimeout(() => {
       setIsExpanded(false);
-    }, 120);
+    }, 140);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -212,23 +210,23 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
     (useSearch ? 1 : 0) + (wakeWordEnabled ? 1 : 0) + (createImageMode ? 1 : 0);
   const useRoundedBox = isExpanded && (isMultiLine || attachments.length > 0);
   const activeModelLabel = getModelDisplayName(selectedModel);
-  const activeModelShort = getModelShortName(selectedModel);
   const activeVisual = getModelVisualSpec(selectedModel);
 
   const renderModelList = (closeAll: () => void) => (
     <div className="space-y-1 max-h-[296px] overflow-y-auto pr-0.5">
-      {GEMINI_MODEL_PRESETS.map((preset) => {
+      {GEMINI_MODEL_PRESETS.map((preset, idx) => {
         const active = selectedModel === preset.id;
         const spec = getModelVisualSpec(preset.id);
         return (
           <button
             key={preset.id}
             type="button"
+            style={{ animationDelay: `${idx * 35}ms` }}
             onClick={() => {
               onSelectModel(preset.id);
               closeAll();
             }}
-            className={`spring-tap w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all ${
+            className={`spring-tap tablet-pane-item-in w-full px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left transition-all ${
               active
                 ? `${spec.activeRowClass} text-neutral-950 dark:text-white`
                 : 'border border-transparent hover:bg-black/[0.05] dark:hover:bg-white/[0.06] text-neutral-800 dark:text-neutral-200'
@@ -251,7 +249,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
               </span>
             </span>
             {active && (
-              <Check className={`w-3.5 h-3.5 shrink-0 ${spec.checkClass}`} />
+              <Check className={`w-3.5 h-3.5 shrink-0 action-pop ${spec.checkClass}`} />
             )}
           </button>
         );
@@ -312,11 +310,9 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
         >
           <div className="px-2 pt-0.5 pb-1.5 flex items-center justify-between">
             <span className="text-[10.5px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
-              Rabbit AI Models
+              AI Models
             </span>
-            <span className="text-[10px] font-medium text-neutral-400 dark:text-neutral-500 truncate max-w-[140px]">
-              {activeModelLabel}
-            </span>
+            <ModelBadgeIcon modelId={selectedModel} size="xs" animateOnChange />
           </div>
           {renderModelList(() => {
             setModelSheetOpen(false);
@@ -334,19 +330,20 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
           className="pointer-events-auto absolute bottom-full left-0 mb-2 w-[300px] rounded-2xl liquid-glass-strong p-1.5 space-y-0.5 z-40 spring-popover-in border border-black/10 dark:border-white/15"
           style={{ maxWidth: 'calc(100vw - 32px)' }}
         >
-          {/* Futuristic Rabbit AI Model Switcher inside + Menu */}
+          {/* Logo-first AI Model Switcher inside + Menu */}
           <div className="p-0.5 rounded-xl bg-black/[0.04] dark:bg-white/[0.05]">
             <button
               type="button"
               onClick={() => setModelPickerOpen((prev) => !prev)}
-              className="spring-tap w-full min-h-[38px] px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-[11.5px] font-medium text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.06]"
+              aria-label={`AI Model (${activeModelLabel})`}
+              className="spring-tap w-full min-h-[38px] px-2.5 py-1 rounded-lg flex items-center justify-between gap-2 text-[11.5px] font-medium text-neutral-900 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/[0.06]"
             >
               <span className="flex items-center gap-2 min-w-0">
-                <ModelBadgeIcon modelId={selectedModel} size="xs" />
-                <span className="truncate font-semibold">{activeModelLabel}</span>
+                <ModelBadgeIcon modelId={selectedModel} size="xs" animateOnChange />
+                <span className="truncate font-semibold">{t.aiModel}</span>
               </span>
               <ChevronRight
-                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                className={`w-3.5 h-3.5 shrink-0 transition-transform duration-200 ${
                   modelPickerOpen ? 'rotate-90' : ''
                 }`}
               />
@@ -504,15 +501,16 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
         className={`pointer-events-auto relative max-w-full touch-manipulation liquid-glass-pill morph-pill-transition ${
           isExpanded
             ? `w-full max-w-[768px] ${useRoundedBox ? 'rounded-[22px]' : 'rounded-full'}`
-            : 'w-[172px] max-w-[180px] h-[42px] rounded-full cursor-pointer hover:scale-[1.03] active:scale-[0.97]'
+            : 'w-[178px] max-w-[190px] h-[42px] rounded-full cursor-pointer hover:scale-[1.04] active:scale-[0.95]'
         }`}
       >
         {!isExpanded ? (
-          <div className="relative z-10 h-[42px] px-3.5 flex items-center justify-center gap-2 select-none">
+          <div className="relative z-10 h-[42px] px-3 flex items-center justify-center gap-2 select-none">
             <RabbitLogo size={18} isThinking={isStreaming} />
             <span className="text-xs font-medium text-neutral-800 dark:text-neutral-100 whitespace-nowrap truncate">
               {wakeWordEnabled ? t.heyRabbitPlaceholder : t.askRabbitShort}
             </span>
+            <ModelBadgeIcon modelId={selectedModel} size="xs" animateOnChange />
           </div>
         ) : (
           <div className="relative z-10 w-full">
@@ -522,7 +520,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                 {attachments.map((att) => (
                   <div
                     key={att.id}
-                    className="relative flex items-center gap-1.5 rounded-xl bg-neutral-200/75 dark:bg-white/[0.08] p-1 pr-6 shrink-0"
+                    className="chip-pop-in relative flex items-center gap-1.5 rounded-xl bg-neutral-200/75 dark:bg-white/[0.08] p-1 pr-6 shrink-0"
                   >
                     {att.kind === 'image' && att.previewUrl ? (
                       <img
@@ -573,7 +571,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                 title="Tools, Create Image, AI Model & attachments"
                 aria-label="Open tools, create image, AI model, and attachments menu"
                 aria-expanded={menuOpen}
-                className={`spring-tap relative h-8 w-8 flex items-center justify-center rounded-full shrink-0 touch-manipulation ${
+                className={`spring-tap relative h-8 w-8 flex items-center justify-center rounded-full shrink-0 touch-manipulation transition-transform duration-200 ${
                   menuOpen
                     ? 'bg-neutral-900 text-white dark:bg-white dark:text-black rotate-45'
                     : 'text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10'
@@ -581,11 +579,11 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
               >
                 <Plus className="w-4 h-4" />
                 {!menuOpen && activeToolsCount > 0 && (
-                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-teal-400" />
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-teal-400 action-pop" />
                 )}
               </button>
 
-              {/* One-tap clickable active model glass pill right next to + */}
+              {/* Logo-ONLY AI mode switcher button (no text label) */}
               <button
                 type="button"
                 onClick={() => {
@@ -593,27 +591,18 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                   setModelPickerOpen(false);
                   setModelSheetOpen((prev) => !prev);
                 }}
-                aria-label={`Switch Rabbit AI model (current: ${activeModelLabel})`}
+                title={activeModelLabel}
+                aria-label={`Switch AI mode (current: ${activeModelLabel})`}
                 aria-expanded={modelSheetOpen}
                 style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
+                  background: 'transparent',
                   boxShadow: modelSheetOpen ? activeVisual.glowShadow : undefined,
                 }}
-                className={`spring-tap mb-[3px] h-[26px] pl-1 pr-1.5 rounded-full border inline-flex items-center gap-1 shrink-0 touch-manipulation transition-all ${
-                  modelSheetOpen
-                    ? 'border-white/30 dark:border-white/30'
-                    : 'border-black/10 dark:border-white/15 hover:border-white/25'
+                className={`spring-tap h-8 w-8 rounded-full inline-flex items-center justify-center shrink-0 touch-manipulation transition-all duration-200 ${
+                  modelSheetOpen ? 'scale-110' : 'hover:scale-110 active:scale-90'
                 }`}
               >
-                <ModelBadgeIcon modelId={selectedModel} size="xs" />
-                <span className="text-[11px] font-semibold tracking-tight text-neutral-900 dark:text-neutral-100 whitespace-nowrap leading-none">
-                  {activeModelShort}
-                </span>
-                <ChevronDown
-                  className={`w-3 h-3 text-neutral-500 dark:text-neutral-300 transition-transform ${
-                    modelSheetOpen ? 'rotate-180' : ''
-                  }`}
-                />
+                <ModelBadgeIcon modelId={selectedModel} size="xs" animateOnChange />
               </button>
 
               {createImageMode && (
@@ -621,7 +610,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                   type="button"
                   onClick={onToggleCreateImageMode}
                   title="Image creation mode active (click to turn off)"
-                  className="spring-tap mb-1 px-2 py-0.5 rounded-full bg-teal-500/15 text-teal-700 dark:text-teal-300 text-[10px] font-semibold shrink-0 flex items-center gap-1"
+                  className="chip-pop-in spring-tap mb-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-yellow-300 text-[10px] font-semibold shrink-0 flex items-center gap-1"
                 >
                   <ImagePlus className="w-3 h-3" />
                   <span>Image</span>
@@ -667,7 +656,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                   }`}
                 >
                   {isDictating ? (
-                    <MicOff className="w-4 h-4" />
+                    <MicOff className="w-4 h-4 action-pop" />
                   ) : (
                     <Mic className="w-4 h-4" />
                   )}
@@ -679,7 +668,7 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                     onClick={onStop}
                     title="Stop generating"
                     aria-label="Stop generating"
-                    className="spring-tap h-8 w-8 flex items-center justify-center rounded-full touch-manipulation bg-neutral-900 text-white dark:bg-white dark:text-black hover:opacity-90"
+                    className="spring-tap action-pop h-8 w-8 flex items-center justify-center rounded-full touch-manipulation bg-neutral-900 text-white dark:bg-white dark:text-black hover:opacity-90"
                   >
                     <Square className="w-3 h-3 fill-current" />
                   </button>
@@ -692,8 +681,10 @@ export const FloatingInputPill: React.FC<FloatingInputPillProps> = ({
                     title="Send message"
                     aria-label="Send message"
                     className={`spring-tap h-8 w-8 flex items-center justify-center rounded-full touch-manipulation ${
+                      sendLaunching ? 'send-launch-active' : ''
+                    } ${
                       canSend
-                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black hover:scale-[1.03]'
+                        ? 'bg-neutral-900 text-white dark:bg-white dark:text-black hover:scale-[1.08]'
                         : 'text-neutral-500 dark:text-neutral-400 cursor-not-allowed'
                     }`}
                   >

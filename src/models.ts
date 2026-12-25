@@ -1,6 +1,6 @@
 export const RABBIT_APP_VERSION = 'V1.0.0';
-export const RABBIT_APP_LAST_UPDATED = 'December 20, 2026';
-export const RABBIT_APP_LAST_UPDATED_ISO = '2026-12-20T14:00:00Z';
+export const RABBIT_APP_LAST_UPDATED = 'December 25, 2026';
+export const RABBIT_APP_LAST_UPDATED_ISO = '2026-12-25T12:00:00Z';
 export const ZYNXOS_PORTAL_URL = 'https://zynx-os-web.vercel.app/';
 
 export interface RabbitMobilityTier {
@@ -32,43 +32,52 @@ export const RABBIT_MOBILITY_TIERS: RabbitMobilityTier[] = [
 ];
 
 export type RabbitModelId =
-  | 'rabbit-helium'
-  | 'rabbit-hop-3'
-  | 'rabbit-neon'
-  | 'rabbit-carbon'
-  | 'rabbit-quantum'
-  | 'rabbit-ultra';
+  | 'rabbit-4-hydrogen'
+  | 'rabbit-3-5-flash'
+  | 'rabbit-4-carbon'
+  | 'rabbit-4-helium'
+  | 'rabbit-nano-banana-3';
 
-export const DEFAULT_GEMINI_MODEL: RabbitModelId = 'rabbit-hop-3';
+export const DEFAULT_GEMINI_MODEL: RabbitModelId = 'rabbit-4-hydrogen';
 
 export const FREE_TIER_CHAT_FALLBACK_MODELS = [
-  'rabbit-hop-3',
-  'rabbit-helium',
-  'rabbit-neon',
-  'rabbit-carbon',
-  'rabbit-quantum',
-  'rabbit-ultra',
+  'rabbit-4-hydrogen',
+  'rabbit-3-5-flash',
+  'rabbit-4-carbon',
+  'rabbit-4-helium',
+  'rabbit-nano-banana-3',
 ] as const;
 
 /**
- * Seamlessly migrates any previously saved raw backend model IDs
- * in localStorage to the custom branded Rabbit AI model lineup.
+ * Seamlessly migrates any previously saved Rabbit or raw Gemini IDs
+ * in localStorage to the 5 active Rabbit AI models.
  */
 export const DEPRECATED_MODEL_REMAP: Record<string, string> = {
-  'gemini-2.5-flash-lite': 'rabbit-helium',
-  'gemini-3.5-flash-lite': 'rabbit-helium',
-  'gemini-2.0-flash-lite': 'rabbit-helium',
-  'gemini-2.5-flash': 'rabbit-hop-3',
-  'gemini-3-flash-preview': 'rabbit-hop-3',
-  'gemini-2.0-flash': 'rabbit-hop-3',
-  'gemini-3.8-flash': 'rabbit-quantum',
-  'gemini-4-hydrogen': 'rabbit-hop-3',
-  'gemini-2.5-pro': 'rabbit-carbon',
-  'gemini-3-pro-preview': 'rabbit-carbon',
-  'gemini-3.1-pro-preview': 'rabbit-ultra',
-  'gemini-4-carbon': 'rabbit-carbon',
-  'gemini-4-neon': 'rabbit-neon',
-  'gemini-4-argon': 'rabbit-ultra',
+  // Previous Rabbit custom IDs
+  'rabbit-hop-3': 'rabbit-4-hydrogen',
+  'rabbit-neon': 'rabbit-4-hydrogen',
+  'rabbit-quantum': 'rabbit-4-carbon',
+  'rabbit-ultra': 'rabbit-4-carbon',
+  'rabbit-carbon': 'rabbit-4-carbon',
+  'rabbit-helium': 'rabbit-4-helium',
+  // Legacy raw Gemini IDs
+  'gemini-2.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-3.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.0-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.5-flash': 'rabbit-4-hydrogen',
+  'gemini-3-flash-preview': 'rabbit-4-hydrogen',
+  'gemini-2.0-flash': 'rabbit-4-hydrogen',
+  'gemini-3.8-flash': 'rabbit-3-5-flash',
+  'gemini-4-hydrogen': 'rabbit-4-hydrogen',
+  'gemini-2.5-pro': 'rabbit-4-carbon',
+  'gemini-3-pro-preview': 'rabbit-4-carbon',
+  'gemini-3.1-pro-preview': 'rabbit-4-carbon',
+  'gemini-4-carbon': 'rabbit-4-carbon',
+  'gemini-4-neon': 'rabbit-4-carbon',
+  'gemini-4-argon': 'rabbit-4-carbon',
+  'gemini-helium': 'rabbit-4-helium',
+  'gemini-nano-banana-3': 'rabbit-nano-banana-3',
+  'gemini-3.1-flash-lite-image': 'rabbit-nano-banana-3',
 };
 
 export const OWNER_EMAILS = [
@@ -88,59 +97,51 @@ export interface GeminiModelPreset {
   shortName: string;
   badge: string;
   description: string;
-  tier: 'fast' | 'balanced' | 'creative' | 'pro';
+  tier: 'fast' | 'balanced' | 'pro' | 'image';
   isDefault?: boolean;
 }
 
 export const GEMINI_MODEL_PRESETS: GeminiModelPreset[] = [
   {
-    id: 'rabbit-helium',
-    name: 'Rabbit Helium',
-    shortName: 'Helium',
-    badge: 'INSTANT',
-    description: 'Ultra-fast everyday replies with near-zero latency.',
-    tier: 'fast',
-  },
-  {
-    id: 'rabbit-hop-3',
-    name: 'Rabbit Hop 3',
-    shortName: 'Hop 3',
+    id: 'rabbit-4-hydrogen',
+    name: 'Rabbit 4 Hydrogen',
+    shortName: 'Hydrogen',
     badge: 'BALANCED',
-    description: 'Smart daily reasoning, local context & natural chat.',
+    description: 'Smart daily reasoning, coding & natural Gemini chat.',
     tier: 'balanced',
     isDefault: true,
   },
   {
-    id: 'rabbit-neon',
-    name: 'Rabbit Neon',
-    shortName: 'Neon',
-    badge: 'CREATIVE',
-    description: 'Expressive writing, fresh ideas & vivid brainstorming.',
-    tier: 'creative',
+    id: 'rabbit-3-5-flash',
+    name: 'Rabbit 3.5 Flash',
+    shortName: '3.5 Flash',
+    badge: 'FAST',
+    description: 'High-speed answers and lightweight everyday tasks.',
+    tier: 'fast',
   },
   {
-    id: 'rabbit-carbon',
-    name: 'Rabbit Carbon',
+    id: 'rabbit-4-carbon',
+    name: 'Rabbit 4 Carbon',
     shortName: 'Carbon',
-    badge: 'PRO CODE',
-    description: 'Precision coding, math, debugging & architecture.',
+    badge: 'PRO LOGIC',
+    description: 'Deep step-by-step reasoning, math & architecture.',
     tier: 'pro',
   },
   {
-    id: 'rabbit-quantum',
-    name: 'Rabbit Quantum',
-    shortName: 'Quantum',
-    badge: 'DEEP LOGIC',
-    description: 'Multi-step analysis, synthesis & tough problem solving.',
-    tier: 'pro',
+    id: 'rabbit-4-helium',
+    name: 'Rabbit 4 Helium',
+    shortName: 'Helium',
+    badge: 'INSTANT',
+    description: 'Ultra-crisp replies for quick questions & ideas.',
+    tier: 'fast',
   },
   {
-    id: 'rabbit-ultra',
-    name: 'Rabbit Ultra Mode',
-    shortName: 'Ultra',
-    badge: 'MAX SMARTIVITY',
-    description: 'Deepest step-by-step reasoning across every nuance.',
-    tier: 'pro',
+    id: 'rabbit-nano-banana-3',
+    name: 'Rabbit Nano Banana 3',
+    shortName: 'Nano Banana',
+    badge: 'IMAGE AI',
+    description: 'Creative visual generation & multimodal Gemini chat.',
+    tier: 'image',
   },
 ];
 
@@ -185,13 +186,13 @@ export function getModelPreset(modelId: string): GeminiModelPreset | undefined {
 export function getModelDisplayName(modelId: string): string {
   const preset = getModelPreset(modelId);
   if (preset) return preset.name;
-  return 'Rabbit Hop 3';
+  return 'Rabbit 4 Hydrogen';
 }
 
 export function getModelShortName(modelId: string): string {
   const preset = getModelPreset(modelId);
   if (preset) return preset.shortName;
-  return 'Hop 3';
+  return 'Hydrogen';
 }
 
 export function isImageGenerationPrompt(text: string): boolean {

@@ -1,4 +1,4 @@
-const DEFAULT_MODEL = 'gemini-3-flash-preview';
+const DEFAULT_MODEL = 'rabbit-4-hydrogen';
 
 export async function GET(): Promise<Response> {
   return new Response(

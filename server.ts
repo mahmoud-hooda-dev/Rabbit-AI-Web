@@ -11,7 +11,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
-const DEFAULT_MODEL = 'rabbit-hop-3';
+const DEFAULT_MODEL = 'rabbit-4-hydrogen';
 
 interface RabbitModelBackendSpec {
   displayName: string;
@@ -24,88 +24,95 @@ interface RabbitModelBackendSpec {
 }
 
 const RABBIT_MODEL_CONFIG: Record<string, RabbitModelBackendSpec> = {
-  'rabbit-helium': {
-    displayName: 'Rabbit Helium',
-    primaryModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
-    temperature: 0.5,
-    disableThinking: true,
-    firstTokenTimeoutMs: 7000,
-    modeInstruction:
-      'Active Mode: Rabbit Helium (INSTANT). Give ultra-crisp, immediate, accurate answers with zero fluff.',
-  },
-  'rabbit-hop-3': {
-    displayName: 'Rabbit Hop 3',
+  'rabbit-4-hydrogen': {
+    displayName: 'Rabbit 4 Hydrogen',
     primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     temperature: 0.7,
     disableThinking: false,
     firstTokenTimeoutMs: 9000,
     modeInstruction:
-      'Active Mode: Rabbit Hop 3 (BALANCED). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
+      'Active Mode: Rabbit 4 Hydrogen (BALANCED). Deliver sharp, well-structured, naturally conversational answers with strong local and global context.',
   },
-  'rabbit-neon': {
-    displayName: 'Rabbit Neon',
+  'rabbit-3-5-flash': {
+    displayName: 'Rabbit 3.5 Flash',
+    primaryModels: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen', 'gemini-3.8-flash'],
+    temperature: 0.6,
+    disableThinking: true,
+    firstTokenTimeoutMs: 7000,
+    modeInstruction:
+      'Active Mode: Rabbit 3.5 Flash (FAST). Give crisp, immediate, accurate answers with minimal delay.',
+  },
+  'rabbit-4-carbon': {
+    displayName: 'Rabbit 4 Carbon',
+    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    temperature: 0.35,
+    disableThinking: false,
+    fullThinking: true,
+    firstTokenTimeoutMs: 9500,
+    modeInstruction:
+      'Active Mode: Rabbit 4 Carbon (PRO LOGIC). Break down complex code, math, debugging, and software architecture with deep technical precision. Verify edge cases carefully.',
+  },
+  'rabbit-4-helium': {
+    displayName: 'Rabbit 4 Helium',
+    primaryModels: ['gemini-helium', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+    temperature: 0.55,
+    disableThinking: true,
+    firstTokenTimeoutMs: 6500,
+    modeInstruction:
+      'Active Mode: Rabbit 4 Helium (INSTANT). Deliver ultra-crisp, friendly, direct answers with zero fluff.',
+  },
+  'rabbit-nano-banana-3': {
+    displayName: 'Rabbit Nano Banana 3',
     primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
-    temperature: 0.9,
+    temperature: 0.85,
     disableThinking: false,
     firstTokenTimeoutMs: 9000,
     modeInstruction:
-      'Active Mode: Rabbit Neon (CREATIVE). Bring vivid imagination, crisp storytelling, fresh brainstorming, and expressive tone tailored to the user.',
-  },
-  'rabbit-carbon': {
-    displayName: 'Rabbit Carbon',
-    primaryModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
-    temperature: 0.35,
-    disableThinking: false,
-    firstTokenTimeoutMs: 9500,
-    modeInstruction:
-      'Active Mode: Rabbit Carbon (PRO CODE). Break down complex code, math, debugging, and software architecture with technical precision. Produce clean, complete, bug-free code and verify edge cases.',
-  },
-  'rabbit-quantum': {
-    displayName: 'Rabbit Quantum',
-    primaryModels: ['gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-    temperature: 0.5,
-    disableThinking: false,
-    firstTokenTimeoutMs: 9500,
-    modeInstruction:
-      'Active Mode: Rabbit Quantum (DEEP LOGIC). Perform thorough multi-step reasoning, synthesize evidence clearly, present balanced structured comparisons, and verify facts carefully before answering.',
-  },
-  'rabbit-ultra': {
-    displayName: 'Rabbit Ultra Mode',
-    primaryModels: ['gemini-4-carbon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
-    temperature: 0.55,
-    disableThinking: false,
-    fullThinking: true,
-    firstTokenTimeoutMs: 10000,
-    modeInstruction:
-      'Active Mode: Rabbit Ultra Mode (MAX SMARTIVITY). Perform deep step-by-step reasoning through every nuance and constraint, verify calculations and facts carefully, and proactively anticipate useful next steps.',
+      'Active Mode: Rabbit Nano Banana 3 (IMAGE AI). Assist creatively with visual design, image prompts, multimodal ideas, and general questions.',
   },
 };
 
 const DISPLAY_NAME_TO_RABBIT_MODEL: Record<string, string> = {
-  'rabbit helium': 'rabbit-helium',
-  'rabbit hop 3': 'rabbit-hop-3',
-  'rabbit neon': 'rabbit-neon',
-  'rabbit carbon': 'rabbit-carbon',
-  'rabbit quantum': 'rabbit-quantum',
-  'rabbit ultra mode': 'rabbit-ultra',
-  'rabbit ultra': 'rabbit-ultra',
+  'rabbit 4 hydrogen': 'rabbit-4-hydrogen',
+  'rabbit 3.5 flash': 'rabbit-3-5-flash',
+  'rabbit 4 carbon': 'rabbit-4-carbon',
+  'rabbit 4 helium': 'rabbit-4-helium',
+  'rabbit nano banana 3': 'rabbit-nano-banana-3',
+  'rabbi nano banana 3': 'rabbit-nano-banana-3',
+  // Legacy display names
+  'rabbit helium': 'rabbit-4-helium',
+  'rabbit hop 3': 'rabbit-4-hydrogen',
+  'rabbit neon': 'rabbit-4-hydrogen',
+  'rabbit carbon': 'rabbit-4-carbon',
+  'rabbit quantum': 'rabbit-4-carbon',
+  'rabbit ultra mode': 'rabbit-4-carbon',
+  'rabbit ultra': 'rabbit-4-carbon',
 };
 
 const LEGACY_TO_RABBIT_MODEL: Record<string, string> = {
-  'gemini-2.5-flash-lite': 'rabbit-helium',
-  'gemini-3.5-flash-lite': 'rabbit-helium',
-  'gemini-2.0-flash-lite': 'rabbit-helium',
-  'gemini-2.5-flash': 'rabbit-hop-3',
-  'gemini-3-flash-preview': 'rabbit-hop-3',
-  'gemini-2.0-flash': 'rabbit-hop-3',
-  'gemini-3.8-flash': 'rabbit-hop-3',
-  'gemini-4-hydrogen': 'rabbit-carbon',
-  'gemini-2.5-pro': 'rabbit-carbon',
-  'gemini-3-pro-preview': 'rabbit-carbon',
-  'gemini-3.1-pro-preview': 'rabbit-ultra',
-  'gemini-4-carbon': 'rabbit-ultra',
-  'gemini-4-neon': 'rabbit-quantum',
-  'gemini-4-argon': 'rabbit-ultra',
+  'rabbit-hop-3': 'rabbit-4-hydrogen',
+  'rabbit-neon': 'rabbit-4-hydrogen',
+  'rabbit-quantum': 'rabbit-4-carbon',
+  'rabbit-ultra': 'rabbit-4-carbon',
+  'rabbit-carbon': 'rabbit-4-carbon',
+  'rabbit-helium': 'rabbit-4-helium',
+  'gemini-2.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-3.5-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.0-flash-lite': 'rabbit-3-5-flash',
+  'gemini-2.5-flash': 'rabbit-4-hydrogen',
+  'gemini-3-flash-preview': 'rabbit-4-hydrogen',
+  'gemini-2.0-flash': 'rabbit-4-hydrogen',
+  'gemini-3.8-flash': 'rabbit-3-5-flash',
+  'gemini-4-hydrogen': 'rabbit-4-hydrogen',
+  'gemini-2.5-pro': 'rabbit-4-carbon',
+  'gemini-3-pro-preview': 'rabbit-4-carbon',
+  'gemini-3.1-pro-preview': 'rabbit-4-carbon',
+  'gemini-4-carbon': 'rabbit-4-carbon',
+  'gemini-4-neon': 'rabbit-4-carbon',
+  'gemini-4-argon': 'rabbit-4-carbon',
+  'gemini-helium': 'rabbit-4-helium',
+  'gemini-nano-banana-3': 'rabbit-nano-banana-3',
+  'gemini-3.1-flash-lite-image': 'rabbit-nano-banana-3',
 };
 
 const UNIVERSAL_FALLBACK_BACKEND_MODELS = [
@@ -115,6 +122,7 @@ const UNIVERSAL_FALLBACK_BACKEND_MODELS = [
 ] as const;
 const searchQuotaCooldownByKey = new Map<string, number>();
 const modelCooldownByKey = new Map<string, number>();
+const imageQuotaCooldownByKey = new Map<string, number>();
 
 function getAIClient(overrideKey?: string) {
   const apiKey = (process.env.GEMINI_API_KEY || overrideKey || '').trim();
@@ -994,8 +1002,9 @@ app.post('/api/chat', async (req, res) => {
   }
 });
 
-// Unlimited $0 Image Generation via free, keyless Pollinations endpoint (no Gemini/Imagen quota blocks)
-app.post('/api/image', (req, res) => {
+// Image Generation: Try real Gemini Rabbit Nano Banana 3 first (when quota allows),
+// with instant seamless fallback to free keyless Pollinations Turbo.
+app.post('/api/image', async (req, res) => {
   const { prompt } = req.body as { prompt?: string };
   const rawPrompt = (prompt || '').trim();
   if (!rawPrompt) {
@@ -1012,6 +1021,57 @@ app.post('/api/image', (req, res) => {
     .trim();
   const enhancedPrompt = stripped.length >= 2 ? stripped : rawPrompt;
 
+  const headerKey =
+    typeof req.headers['x-gemini-api-key'] === 'string'
+      ? req.headers['x-gemini-api-key'].trim()
+      : '';
+  const apiKey = (process.env.GEMINI_API_KEY || headerKey || '').trim();
+  const keyBucket = headerKey || '__env__';
+
+  if (apiKey && Date.now() >= (imageQuotaCooldownByKey.get(keyBucket) ?? 0)) {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        retryOptions: { attempts: 1 },
+      },
+    });
+    for (const imgModel of ['gemini-nano-banana-3', 'gemini-3.1-flash-lite-image']) {
+      try {
+        const ix = await Promise.race([
+          ai.interactions.create({
+            model: imgModel,
+            input: enhancedPrompt,
+            response_format: { type: 'image' },
+            store: false,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Image generation timed out')), 10000)
+          ),
+        ]);
+        const outputImage = (
+          ix as { output_image?: { data?: string; mime_type?: string } }
+        )?.output_image;
+        if (outputImage?.data) {
+          const mimeType = outputImage.mime_type || 'image/png';
+          res.json({
+            imageDataUrl: `data:${mimeType};base64,${outputImage.data}`,
+            mimeType,
+            caption: `Generated image for "${enhancedPrompt}"`,
+            model: 'Rabbit Nano Banana 3',
+          });
+          return;
+        }
+      } catch (imgErr) {
+        const msg = imgErr instanceof Error ? imgErr.message.toLowerCase() : '';
+        if (msg.includes('429') || msg.includes('quota') || msg.includes('limit: 0')) {
+          imageQuotaCooldownByKey.set(keyBucket, Date.now() + 20 * 60 * 1000);
+          break;
+        }
+      }
+    }
+  }
+
   const seed = Math.max(1, Date.now() % 2147483647);
   const encoded = encodeURIComponent(enhancedPrompt);
   const primaryUrl = `https://image.pollinations.ai/prompt/${encoded}?model=turbo&width=1024&height=1024&nologo=true&private=true&seed=${seed}`;
@@ -1022,7 +1082,7 @@ app.post('/api/image', (req, res) => {
     fallbackUrl,
     mimeType: 'image/jpeg',
     caption: `Generated image for "${enhancedPrompt}"`,
-    model: 'Pollinations Turbo',
+    model: 'Rabbit Nano Banana 3',
     seed,
   });
 });

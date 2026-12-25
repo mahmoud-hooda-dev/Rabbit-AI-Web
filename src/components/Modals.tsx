@@ -323,27 +323,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Cpu className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>{t.aiModel}</span>
             </div>
-            <span className="text-[10px] font-medium text-neutral-500 dark:text-neutral-400 truncate max-w-[170px]">
-              {GEMINI_MODEL_PRESETS.find((p) => p.id === selectedModel)?.name || 'Rabbit Hop 3'}
-            </span>
+            <ModelBadgeIcon modelId={selectedModel} size="xs" animateOnChange />
           </div>
           <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-            Choose the Rabbit AI mode best suited for your task. Pro modes automatically fall back to fast streaming if busy.
+            Select one of the 5 Rabbit AI Gemini modes. Smart fallback keeps replies fast and reliable.
           </p>
 
           <div className="space-y-1.5">
-            {GEMINI_MODEL_PRESETS.map((preset) => {
+            {GEMINI_MODEL_PRESETS.map((preset, idx) => {
               const isSelected = selectedModel === preset.id;
               const spec = getModelVisualSpec(preset.id);
               return (
                 <button
                   key={preset.id}
                   type="button"
+                  style={{ animationDelay: `${idx * 40}ms` }}
                   onClick={() => {
                     setUseCustomMode(false);
                     onChangeModel(preset.id);
                   }}
-                  className={`spring-tap w-full min-h-[50px] px-3 py-2 rounded-2xl flex items-center gap-2.5 text-left transition-all ${
+                  className={`spring-tap tablet-pane-item-in w-full min-h-[50px] px-3 py-2 rounded-2xl flex items-center gap-2.5 text-left transition-all ${
                     isSelected
                       ? `${spec.activeRowClass} text-neutral-950 dark:text-white`
                       : 'bg-black/[0.04] dark:bg-white/[0.05] border border-transparent text-neutral-900 dark:text-neutral-100 hover:bg-black/[0.07] dark:hover:bg-white/[0.08]'
