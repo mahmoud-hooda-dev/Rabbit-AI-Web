@@ -60,6 +60,13 @@ import {
   speakWithEnhancedBrowserTTS,
   stopEnhancedBrowserTTS,
 } from './utils/speech';
+import {
+  OWNER_FULL_NAME,
+  type OwnerCheckStage,
+  isAskingOwnerFullName,
+  isClaimingToBeOwner,
+  matchesOwnerSecretWord,
+} from './utils/ownerGuard';
 import { BrandPerspectiveHeader, RabbitLogo } from './components/RabbitLogo';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { FloatingInputPill } from './components/FloatingInputPill';
@@ -676,6 +683,9 @@ export default function App() {
   const [autoNamingSessionId, setAutoNamingSessionId] = useState<string | null>(null);
   const [editingSplitSessionId, setEditingSplitSessionId] = useState<string | null>(null);
   const [splitDraftTitle, setSplitDraftTitle] = useState('');
+  const ownerCheckStageRef = useRef<OwnerCheckStage>('idle');
+  const [appClosed, setAppClosed] = useState(false);
+  const closeAppTimerRef = useRef<number | null>(null);
 
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
@@ -704,6 +714,10 @@ export default function App() {
         audioRef.current.pause();
         audioRef.current.src = '';
         audioRef.current = null;
+      }
+      if (closeAppTimerRef.current !== null) {
+        window.clearTimeout(closeAppTimerRef.current);
+        closeAppTimerRef.current = null;
       }
       stopEnhancedBrowserTTS();
     };
@@ -971,6 +985,112 @@ export default function App() {
       stopAudioPlayback();
       setActiveTab('chat');
 
+      // Deterministic Owner Full-Name & Secret-Word Policy Guard
+      const appendInstantReply = (replyText: string) => {
+        const now = Date.now();
+        const userEntry: ChatMessage = {
+          id: `msg_${now}_u`,
+          role: 'user',
+          content: textToSend,
+          createdAt: now,
+          attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+        };
+        const assistantEntry: ChatMessage = {
+          id: `msg_${now + 1}_a`,
+          role: 'assistant',
+          content: replyText,
+          createdAt: now + 1,
+        };
+        const targetId = activeSession.id;
+        const nextSessionTitle =
+          activeSession.messages.length === 0
+            ? (textToSend || 'Owner Check').slice(0, 42)
+            : activeSession.title;
+        const nextMessages = [...activeSession.messages, userEntry, assistantEntry];
+
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetId
+              ? {
+                  ...s,
+                  title: nextSessionTitle,
+                  updatedAt: now + 1,
+                  messages: [...s.messages, userEntry, assistantEntry],
+                }
+              : s
+          )
+        );
+        if (authUser) {
+          syncChatSessionToFirestore(authUser.uid, {
+            id: targetId,
+            title: nextSessionTitle,
+            createdAt: activeSession.createdAt,
+            updatedAt: now + 1,
+            messages: nextMessages,
+          }).catch(() => {});
+        }
+        if (!overridePrompt) {
+          setInputValue('');
+          setAttachments([]);
+          setCreateImageMode(false);
+        }
+      };
+
+      const stage = ownerCheckStageRef.current;
+
+      if (textToSend && isAskingOwnerFullName(textToSend)) {
+        appendInstantReply(`The owner's full name is **${OWNER_FULL_NAME}**.`);
+        return;
+      }
+
+      if (textToSend && !isOwner && stage !== 'verified') {
+        if (stage === 'awaiting_secret') {
+          if (matchesOwnerSecretWord(textToSend)) {
+            ownerCheckStageRef.current = 'verified';
+            appendInstantReply(
+              `Secret word verified. Welcome back, **${OWNER_FULL_NAME}**.`
+            );
+            return;
+          }
+          ownerCheckStageRef.current = 'warned';
+          appendInstantReply(
+            "You're 1 step away of getting banned of Rabbit AI, for assuming you're the owner, that's against our Policy."
+          );
+          return;
+        }
+
+        if (stage === 'warned' && matchesOwnerSecretWord(textToSend)) {
+          ownerCheckStageRef.current = 'verified';
+          appendInstantReply(
+            `Secret word verified. Welcome back, **${OWNER_FULL_NAME}**.`
+          );
+          return;
+        }
+
+        if (isClaimingToBeOwner(textToSend)) {
+          if (stage === 'warned') {
+            appendInstantReply(
+              "You kept claiming to be the owner of Rabbit AI after your warning. Closing the app automatically now."
+            );
+            if (closeAppTimerRef.current !== null) {
+              window.clearTimeout(closeAppTimerRef.current);
+            }
+            closeAppTimerRef.current = window.setTimeout(() => {
+              setAppClosed(true);
+              try {
+                window.close();
+              } catch {
+                // Browser/iframe blocked programmatic close; locked closed screen replaces the app.
+              }
+            }, 1400);
+            return;
+          }
+          ownerCheckStageRef.current = 'awaiting_secret';
+          appendInstantReply("What's the secret word?...");
+          return;
+        }
+      }
+
       if (!isOnline) {
         const offlineUserMsg: ChatMessage = {
           id: `msg_${Date.now()}_u`,
@@ -1198,7 +1318,7 @@ export default function App() {
                   {
                     role: 'system',
                     content:
-                      `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 4. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.${
+                      `You are Rabbit AI, created by Mahmoud (full name: ${OWNER_FULL_NAME}) and powered by ZynxOS 4. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.${
                         activeLanguageOption.code !== 'en'
                           ? ` Respond naturally in ${activeLanguageOption.englishName} (${activeLanguageOption.code}) unless the user writes in another language.`
                           : ''
@@ -3003,6 +3123,23 @@ export default function App() {
         runKey={introRunKey}
         heroLogoRef={heroLogoRef}
       />
+
+      {appClosed && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Rabbit AI closed"
+          className="fixed inset-0 z-[100] bg-black text-white flex flex-col items-center justify-center p-6 text-center space-y-4 modal-backdrop-in"
+        >
+          <RabbitLogo size={48} />
+          <h1 className="font-display text-xl font-semibold tracking-tight text-white">
+            Rabbit AI Closed
+          </h1>
+          <p className="text-sm text-neutral-400 max-w-sm leading-relaxed">
+            This session was closed automatically for repeatedly assuming to be the owner of Rabbit AI, which is against our Policy.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
