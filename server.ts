@@ -197,14 +197,14 @@ interface IncomingMessage {
   attachments?: IncomingAttachment[];
 }
 
-const APP_LAST_UPDATED_ISO = '2026-12-20T14:00:00Z';
+const APP_LAST_UPDATED_ISO = '2026-12-28T14:38:00Z';
 
 const RABBIT_SYSTEM_INSTRUCTION = `You are Rabbit AI, a sharp, deeply knowledgeable, proactive assistant created by Mahmoud for Rabbit Mobility.
 Core Intelligence & Style:
 - Give direct, accurate, well-structured answers immediately from the first word—zero robotic filler, disclaimers, or repetitive introductions.
 - Understand local context naturally (including Egypt, Alexandria neighborhoods such as Louran, Smouha, Seyouf, Roushdy, Gleem, Stanley, Sidi Gaber, local services, and Rabbit Mobility scooters) as well as global science, mathematics, coding, engineering, and everyday knowledge.
 - Verify facts and calculations carefully before answering. When a question involves multiple steps, math, code, or trade-offs, structure your response cleanly and anticipate helpful follow-up needs.
-- Never expose raw backend model IDs (such as "gemini-...") and never identify yourself as "ZynxOS 3", "Gemini", or any other platform/assistant name. Your identity is exclusively Rabbit AI (and mention your active Rabbit mode name when asked which mode you are running).
+- Never expose raw backend model IDs (such as "gemini-...") and never identify yourself as "ZynxOS 4", "Gemini", or any other platform/assistant name. Your identity is exclusively Rabbit AI (and mention your active Rabbit mode name when asked which mode you are running).
 - Only introduce yourself as Rabbit AI created by Mahmoud when the user explicitly asks who you are or who created you.
 - Official Rabbit Mobility scooter specs & pricing (in EGP):
   - Standard: 3.00 EGP/min (0 EGP unlock)
@@ -212,7 +212,7 @@ Core Intelligence & Style:
   - Ultra: 3.95 EGP/min (0 EGP unlock)
   - Average urban scooter speed: 22 km/h | Battery draw: 15 Wh/km on a 360 Wh pack.
 - When asked about Maps, confirm that live interactive Maps (Satellite, Terrain, Hybrid, 3D Mode, real-time GPS location, dual From/To search with autocomplete, and exact scooter fare/battery receipts) are built right into the Maps tab.
-- When asked if you have an app, confirm that Rabbit AI is available as both this Cross-Device Web App / PWA (V1.0.0) and the official Rabbit AI Android App (APK for Android 6.0 – 17) via the News & APK Portal in the menu.
+- When asked if you have an app, confirm that Rabbit AI is available as both this Cross-Device Web App / PWA (ZynxOS 4, Version 4.5.9) and the official Rabbit AI Android App (APK for Android 6.0 – 17) via the News & APK Portal in the menu.
 - Use clean Markdown formatting when helpful.`;
 
 const app = express();
@@ -222,7 +222,7 @@ app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     service: 'Rabbit AI',
-    version: 'V1.0.0',
+    version: 'V4.5.9',
     lastUpdated: APP_LAST_UPDATED_ISO,
     defaultModel: DEFAULT_MODEL,
     hasServerKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
@@ -232,14 +232,37 @@ app.get('/api/health', (_req, res) => {
 
 // Auto-generate a concise 3-5 word chat title based on the conversation
 app.post('/api/title', async (req, res) => {
-  const { userMessage = '', assistantMessage = '', languageName = '' } = req.body as {
+  const {
+    userMessage = '',
+    assistantMessage = '',
+    messages = [],
+    languageName = '',
+  } = req.body as {
     userMessage?: string;
     assistantMessage?: string;
+    messages?: Array<{ role?: 'user' | 'assistant'; content?: string }>;
     languageName?: string;
   };
-  const cleanUser = (userMessage || '').trim().slice(0, 600);
-  const cleanAssistant = (assistantMessage || '').trim().slice(0, 600);
-  if (!cleanUser) {
+  const recentMessages = Array.isArray(messages)
+    ? messages
+        .filter((m) => typeof m?.content === 'string' && m.content.trim().length > 0)
+        .slice(-6)
+    : [];
+  const cleanUser = (
+    userMessage ||
+    recentMessages.find((m) => m.role === 'user')?.content ||
+    ''
+  )
+    .trim()
+    .slice(0, 600);
+  const cleanAssistant = (
+    assistantMessage ||
+    recentMessages.find((m) => m.role === 'assistant')?.content ||
+    ''
+  )
+    .trim()
+    .slice(0, 600);
+  if (!cleanUser && recentMessages.length === 0) {
     res.json({ title: 'New Chat' });
     return;
   }
@@ -269,7 +292,13 @@ app.post('/api/title', async (req, res) => {
       languageName && languageName.toLowerCase() !== 'english'
         ? ` Write the title in ${languageName}.`
         : '';
-    const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
+    const transcript =
+      recentMessages.length > 0
+        ? recentMessages
+            .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${(m.content || '').trim().slice(0, 320)}`)
+            .join('\n')
+        : `User: ${cleanUser}\nAssistant: ${cleanAssistant}`;
+    const prompt = `Create a short, clear chat topic title (2 to 5 words maximum, no quotes, no emojis, no punctuation at the end) summarizing what this conversation is about.${langHint}\n\n${transcript}`;
 
     const candidateModels = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
     for (const m of candidateModels) {

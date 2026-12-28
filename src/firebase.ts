@@ -26,6 +26,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
@@ -245,91 +246,150 @@ export async function upsertUserProfile(user: User): Promise<void> {
     'Rabbit User';
 
   try {
-    const snap = await getDoc(ref);
+    const snap = await getDocFromServer(ref).catch(() => getDoc(ref));
     if (!snap.exists()) {
-      await setDoc(ref, {
-        uid: user.uid,
-        displayName: fallbackName.slice(0, 120),
-        email: (user.email || '').slice(0, 200),
-        photoURL: (user.photoURL || '').slice(0, 600),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(
-        ref,
-        {
+      try {
+        await setDoc(ref, {
           uid: user.uid,
           displayName: fallbackName.slice(0, 120),
-          email: (user.email || snap.data().email || '').slice(0, 200),
-          photoURL: (user.photoURL || snap.data().photoURL || '').slice(0, 600),
-          createdAt: snap.data().createdAt ?? serverTimestamp(),
+          email: (user.email || '').slice(0, 200),
+          photoURL: (user.photoURL || '').slice(0, 600),
+          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
+        });
+      } catch (createErr) {
+        const retrySnap = await getDocFromServer(ref).catch(() => null);
+        if (retrySnap?.exists()) {
+          await updateDoc(ref, {
+            displayName: fallbackName.slice(0, 120),
+            email: (user.email || retrySnap.data().email || '').slice(0, 200),
+            photoURL: (user.photoURL || retrySnap.data().photoURL || '').slice(0, 600),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          throw createErr;
+        }
+      }
+    } else {
+      await updateDoc(ref, {
+        displayName: fallbackName.slice(0, 120),
+        email: (user.email || snap.data().email || '').slice(0, 200),
+        photoURL: (user.photoURL || snap.data().photoURL || '').slice(0, 600),
+        updatedAt: serverTimestamp(),
+      });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 }
 
+const chatSyncLocks = new Map<string, Promise<void>>();
+
+function isValidFirestoreId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
 export async function syncChatSessionToFirestore(
   uid: string,
   session: ChatSession
 ): Promise<void> {
-  const chatPath = `users/${uid}/chats/${session.id}`;
-  const chatRef = doc(db, 'users', uid, 'chats', session.id);
+  if (!isValidFirestoreId(uid) || !isValidFirestoreId(session.id)) {
+    return;
+  }
 
-  try {
-    const existingSnap = await getDoc(chatRef);
-    const safeTitle = (session.title || 'New Chat').slice(0, 160);
-    await setDoc(chatRef, {
-      id: session.id,
-      ownerId: uid,
-      title: safeTitle,
-      messageCount: session.messages.length,
-      createdAt: existingSnap.exists()
-        ? existingSnap.data().createdAt ?? serverTimestamp()
-        : serverTimestamp(),
-      updatedAt: serverTimestamp(),
+  const lockKey = `${uid}:${session.id}`;
+  const prev = chatSyncLocks.get(lockKey) ?? Promise.resolve();
+
+  const task = prev
+    .catch(() => {
+      // Allow subsequent syncs for the same chat to proceed even if a previous attempt failed
+    })
+    .then(async () => {
+      const chatPath = `users/${uid}/chats/${session.id}`;
+      const chatRef = doc(db, 'users', uid, 'chats', session.id);
+
+      try {
+        const safeTitle = (session.title || '').trim().slice(0, 160) || 'New Chat';
+        const validMessages = session.messages.filter((m) => isValidFirestoreId(m.id));
+        const existingSnap = await getDocFromServer(chatRef).catch(() => getDoc(chatRef));
+
+        if (!existingSnap.exists()) {
+          try {
+            await setDoc(chatRef, {
+              id: session.id,
+              ownerId: uid,
+              title: safeTitle,
+              messageCount: validMessages.length,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } catch (createErr) {
+            // Concurrent tab or auto-title sync may have just created this chat doc;
+            // switch to updateDoc so createdAt remains untouched per security rules.
+            const retrySnap = await getDocFromServer(chatRef).catch(() => null);
+            if (retrySnap?.exists()) {
+              await updateDoc(chatRef, {
+                title: safeTitle,
+                messageCount: validMessages.length,
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              throw createErr;
+            }
+          }
+        } else {
+          await updateDoc(chatRef, {
+            title: safeTitle,
+            messageCount: validMessages.length,
+            updatedAt: serverTimestamp(),
+          });
+        }
+
+        for (const msg of validMessages) {
+          const msgPath = `${chatPath}/messages/${msg.id}`;
+          const msgRef = doc(db, 'users', uid, 'chats', session.id, 'messages', msg.id);
+          try {
+            const msgSnap = await getDocFromServer(msgRef).catch(() => getDoc(msgRef));
+            const safeContent = (msg.content || '').slice(0, 32000);
+            if (!msgSnap.exists()) {
+              try {
+                await setDoc(msgRef, {
+                  id: msg.id,
+                  ownerId: uid,
+                  chatId: session.id,
+                  role: msg.role === 'assistant' ? 'assistant' : 'user',
+                  content: safeContent,
+                  createdAt: serverTimestamp(),
+                });
+              } catch (msgCreateErr) {
+                const retryMsgSnap = await getDocFromServer(msgRef).catch(() => null);
+                if (retryMsgSnap?.exists()) {
+                  if (retryMsgSnap.data().content !== safeContent) {
+                    await updateDoc(msgRef, { content: safeContent });
+                  }
+                } else {
+                  throw msgCreateErr;
+                }
+              }
+            } else if (msgSnap.data().content !== safeContent) {
+              await updateDoc(msgRef, { content: safeContent });
+            }
+          } catch (err) {
+            handleFirestoreError(err, OperationType.WRITE, msgPath);
+          }
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, chatPath);
+      }
     });
 
-    for (const msg of session.messages) {
-      const msgPath = `${chatPath}/messages/${msg.id}`;
-      const msgRef = doc(db, 'users', uid, 'chats', session.id, 'messages', msg.id);
-      try {
-        const msgSnap = await getDoc(msgRef);
-        const safeContent = (msg.content || '').slice(0, 32000);
-        if (!msgSnap.exists()) {
-          await setDoc(msgRef, {
-            id: msg.id,
-            ownerId: uid,
-            chatId: session.id,
-            role: msg.role,
-            content: safeContent,
-            createdAt: serverTimestamp(),
-          });
-        } else if (msgSnap.data().content !== safeContent) {
-          await setDoc(
-            msgRef,
-            {
-              id: msg.id,
-              ownerId: uid,
-              chatId: session.id,
-              role: msg.role,
-              content: safeContent,
-              createdAt: msgSnap.data().createdAt ?? serverTimestamp(),
-            },
-            { merge: true }
-          );
-        }
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, msgPath);
-      }
+  chatSyncLocks.set(lockKey, task);
+  try {
+    await task;
+  } finally {
+    if (chatSyncLocks.get(lockKey) === task) {
+      chatSyncLocks.delete(lockKey);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, chatPath);
   }
 }
 
@@ -385,6 +445,45 @@ export async function loadUserChatsFromFirestore(uid: string): Promise<ChatSessi
     return loaded;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, chatsPath);
+  }
+}
+
+export async function renameChatInFirestore(
+  uid: string,
+  chatId: string,
+  newTitle: string
+): Promise<void> {
+  if (!uid || !isValidFirestoreId(chatId)) return;
+  const safeTitle = newTitle.trim().slice(0, 160) || 'New Chat';
+  const lockKey = `${uid}:${chatId}`;
+  const prev = chatSyncLocks.get(lockKey) ?? Promise.resolve();
+
+  const task = prev
+    .catch(() => {
+      // Allow subsequent operations even if an earlier sync failed
+    })
+    .then(async () => {
+      const chatPath = `users/${uid}/chats/${chatId}`;
+      const chatRef = doc(db, 'users', uid, 'chats', chatId);
+      try {
+        const snap = await getDocFromServer(chatRef).catch(() => getDoc(chatRef));
+        if (!snap.exists()) return;
+        await updateDoc(chatRef, {
+          title: safeTitle,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, chatPath);
+      }
+    });
+
+  chatSyncLocks.set(lockKey, task);
+  try {
+    await task;
+  } finally {
+    if (chatSyncLocks.get(lockKey) === task) {
+      chatSyncLocks.delete(lockKey);
+    }
   }
 }
 

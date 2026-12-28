@@ -1,6 +1,7 @@
-export const RABBIT_APP_VERSION = 'V1.0.0';
-export const RABBIT_APP_LAST_UPDATED = 'December 25, 2026';
-export const RABBIT_APP_LAST_UPDATED_ISO = '2026-12-25T12:00:00Z';
+export const RABBIT_OS_NAME = 'ZynxOS 4';
+export const RABBIT_APP_VERSION = 'V4.5.9';
+export const RABBIT_APP_LAST_UPDATED = 'December 28, 2026';
+export const RABBIT_APP_LAST_UPDATED_ISO = '2026-12-28T14:38:00Z';
 export const ZYNXOS_PORTAL_URL = 'https://zynx-os-web.vercel.app/';
 
 export interface RabbitMobilityTier {

@@ -151,7 +151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleExport = () => {
     const payload = {
       app: 'Rabbit AI',
-      version: 'V1.0.0',
+      version: RABBIT_APP_VERSION,
       exportedAt: new Date().toISOString(),
       sessions,
     };
@@ -193,7 +193,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -252,7 +252,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 onClick={() => setLanguageSearch('')}
                 aria-label="Clear language search"
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-white"
+                className="spring-tap absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-white"
               >
                 <X className="w-3 h-3" />
               </button>
@@ -302,7 +302,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       >
                         {lang.code}
                       </span>
-                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      {isSelected && <Check className="w-3.5 h-3.5 shrink-0 action-pop" />}
                     </div>
                   </button>
                 );
@@ -363,7 +363,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                   {isSelected && (
-                    <Check className={`w-4 h-4 shrink-0 ${spec.checkClass}`} />
+                    <Check className={`w-4 h-4 shrink-0 action-pop ${spec.checkClass}`} />
                   )}
                 </button>
               );
@@ -398,7 +398,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <div className="flex items-center justify-between text-xs font-semibold">
                     <span>{voice.name}</span>
-                    {active && <Check className="w-3 h-3 shrink-0" />}
+                    {active && <Check className="w-3 h-3 shrink-0 action-pop" />}
                   </div>
                   <div
                     className={`text-[10px] mt-0.5 line-clamp-1 ${
@@ -476,7 +476,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             }`}
           >
             <div
-              className={`w-5 h-5 rounded-full transition-transform ${
+              className={`w-5 h-5 rounded-full transition-transform duration-300 ease-[cubic-bezier(0.22,1.35,0.36,1)] ${
                 wakeWordEnabled
                   ? 'translate-x-5 bg-white dark:bg-black'
                   : 'translate-x-0 bg-white dark:bg-neutral-300'
@@ -623,7 +623,7 @@ export const MapNoticeModal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -744,7 +744,7 @@ export const GoogleAuthModal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -942,7 +942,7 @@ export const ShortcutsModal: React.FC<{ isOpen: boolean; onClose: () => void }> 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -1002,7 +1002,7 @@ export const PortalModal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -1045,7 +1045,7 @@ export const PortalModal: React.FC<{
 
           <div className="p-3.5 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] space-y-1">
             <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-              Cross-Device Web App (PWA) · V1.0.0
+              Cross-Device Web App (PWA) · ZynxOS 4 · Version 4.5.9
             </div>
             <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
               Install Rabbit AI on Android, iOS, Windows &amp; Mac
@@ -1067,9 +1067,9 @@ export const PortalModal: React.FC<{
         </div>
 
         <div className="pt-0.5 flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400">
-          <span>ZynxOS 3 by Mahmoud</span>
+          <span>ZynxOS 4 by Mahmoud</span>
           <span className="inline-flex items-center gap-1">
-            <span>V1.0.0</span>
+            <span>{RABBIT_APP_VERSION}</span>
             <ExternalLink className="w-3 h-3" />
           </span>
         </div>
@@ -1087,7 +1087,7 @@ export const IOSInstallModal: React.FC<{ isOpen: boolean; onClose: () => void }>
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -1203,7 +1203,7 @@ export const UpdateCheckModal: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3.5">
       <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+        className="modal-backdrop-in fixed inset-0 bg-black/60 backdrop-blur-sm"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -1232,7 +1232,7 @@ export const UpdateCheckModal: React.FC<{
                 App Updates
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400 font-mono-code">
-                Rabbit AI {version}
+                ZynxOS 4 · Version 4.5.9 ({version})
               </p>
             </div>
           </div>

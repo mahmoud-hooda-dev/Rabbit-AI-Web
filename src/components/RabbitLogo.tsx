@@ -55,7 +55,7 @@ export const BrandPerspectiveHeader: React.FC<BrandPerspectiveHeaderProps> = ({
           )}
         </div>
         <span className="text-[10px] font-medium leading-[1.15] tracking-wide text-neutral-500 dark:text-neutral-400 whitespace-nowrap">
-          ZynxOS 3
+          ZynxOS 4
         </span>
       </div>
     </div>

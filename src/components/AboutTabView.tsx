@@ -26,13 +26,13 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
   const appProps = [
     {
       label: 'Version',
-      value: RABBIT_APP_VERSION,
-      detail: 'Official Web Release',
+      value: '4.5.9',
+      detail: 'ZynxOS 4 Release',
       icon: Sparkles,
     },
     {
       label: 'System Core',
-      value: 'ZynxOS 3',
+      value: 'ZynxOS 4',
       detail: 'Liquid Glass UI',
       icon: Layers,
     },
@@ -124,7 +124,7 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
             <span>Rabbit AI Web App</span>
             <span className="opacity-40">·</span>
             <span className="font-mono-code font-semibold text-neutral-950 dark:text-white">
-              {RABBIT_APP_VERSION}
+              Version 4.5.9 ({RABBIT_APP_VERSION})
             </span>
           </div>
 
@@ -132,7 +132,7 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
             className="font-display font-semibold tracking-tight text-2xl sm:text-4xl leading-[1.15] text-neutral-950 dark:text-white max-w-2xl about-info-reveal"
             style={{ animationDelay: '760ms' }}
           >
-            powered by ZynxOS 3 <span className="opacity-45 font-normal">|</span> By Mahmoud
+            powered by ZynxOS 4 <span className="opacity-45 font-normal">|</span> By Mahmoud
           </h1>
 
           <p
@@ -158,7 +158,7 @@ export const AboutTabView: React.FC<AboutTabViewProps> = ({
                 <div
                   key={prop.label}
                   style={{ animationDelay: `${900 + idx * 55}ms` }}
-                  className="aspect-square rounded-2xl liquid-glass p-3 flex flex-col justify-between text-left about-info-reveal"
+                  className="card-interactive aspect-square rounded-2xl liquid-glass p-3 flex flex-col justify-between text-left about-info-reveal"
                 >
                   <div className="flex items-center justify-between gap-1.5">
                     <div className="w-7 h-7 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] flex items-center justify-center text-neutral-900 dark:text-white shrink-0">

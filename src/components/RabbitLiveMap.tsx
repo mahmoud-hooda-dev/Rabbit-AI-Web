@@ -1595,7 +1595,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       type="button"
                       onClick={handleClearFrom}
                       aria-label="Clear starting point"
-                      className="text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
+                      className="spring-tap text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1660,7 +1660,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       type="button"
                       onClick={handleClearTo}
                       aria-label="Clear destination"
-                      className="text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
+                      className="spring-tap text-neutral-400 hover:text-neutral-900 dark:hover:text-white shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -1691,7 +1691,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                       key={item.id}
                       type="button"
                       onClick={() => handleSelectSuggestion(item)}
-                      className="w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.10] border-b border-black/[0.06] dark:border-white/[0.08] last:border-none transition-colors"
+                      className="spring-tap w-full px-3 py-2.5 text-left flex items-start gap-2.5 hover:bg-black/[0.07] dark:hover:bg-white/[0.10] border-b border-black/[0.06] dark:border-white/[0.08] last:border-none transition-colors"
                     >
                       <span
                         className={`w-7 h-7 rounded-xl ${meta.badgeBg} flex items-center justify-center shrink-0 mt-0.5`}
@@ -1788,7 +1788,7 @@ export const RabbitLiveMap: React.FC<RabbitLiveMapProps> = ({
                 type="button"
                 onClick={() => setGpsBannerDismissed(true)}
                 aria-label="Dismiss GPS notice"
-                className="opacity-70 hover:opacity-100 shrink-0"
+                className="spring-tap opacity-70 hover:opacity-100 shrink-0"
               >
                 <X className="w-3 h-3" />
               </button>

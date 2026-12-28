@@ -1,14 +1,40 @@
 import { GoogleGenAI } from '@google/genai';
 
+interface TitleMessageInput {
+  role?: 'user' | 'assistant';
+  content?: string;
+}
+
 export async function POST(request: Request): Promise<Response> {
   const body = (await request.json().catch(() => ({}))) as {
     userMessage?: string;
     assistantMessage?: string;
+    messages?: TitleMessageInput[];
     languageName?: string;
   };
-  const cleanUser = (body.userMessage || '').trim().slice(0, 600);
-  const cleanAssistant = (body.assistantMessage || '').trim().slice(0, 600);
-  if (!cleanUser) {
+
+  const recentMessages = Array.isArray(body.messages)
+    ? body.messages
+        .filter((m) => typeof m?.content === 'string' && m.content.trim().length > 0)
+        .slice(-6)
+    : [];
+
+  const cleanUser = (
+    body.userMessage ||
+    recentMessages.find((m) => m.role === 'user')?.content ||
+    ''
+  )
+    .trim()
+    .slice(0, 600);
+  const cleanAssistant = (
+    body.assistantMessage ||
+    recentMessages.find((m) => m.role === 'assistant')?.content ||
+    ''
+  )
+    .trim()
+    .slice(0, 600);
+
+  if (!cleanUser && recentMessages.length === 0) {
     return new Response(JSON.stringify({ title: 'New Chat' }), {
       headers: { 'Content-Type': 'application/json; charset=utf-8' },
     });
@@ -43,7 +69,15 @@ export async function POST(request: Request): Promise<Response> {
       body.languageName && body.languageName.toLowerCase() !== 'english'
         ? ` Write the title in ${body.languageName}.`
         : '';
-    const prompt = `Create a short, clear title (3 to 5 words maximum, no quotes, no punctuation at the end) summarizing this chat.${langHint}\n\nUser: ${cleanUser}\nAssistant: ${cleanAssistant}`;
+
+    const transcript =
+      recentMessages.length > 0
+        ? recentMessages
+            .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${(m.content || '').trim().slice(0, 320)}`)
+            .join('\n')
+        : `User: ${cleanUser}\nAssistant: ${cleanAssistant}`;
+
+    const prompt = `Create a short, clear chat topic title (2 to 5 words maximum, no quotes, no emojis, no punctuation at the end) summarizing what this conversation is about.${langHint}\n\n${transcript}`;
 
     for (const m of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
       try {

@@ -5,7 +5,7 @@ export async function GET(): Promise<Response> {
     JSON.stringify({
       ok: true,
       service: 'Rabbit AI',
-      version: 'V1.0.0',
+      version: 'V4.5.9',
       defaultModel: DEFAULT_MODEL,
       hasServerKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     }),

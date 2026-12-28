@@ -82,7 +82,11 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
           aria-label="Copy receipt"
           className="spring-tap min-h-[28px] px-2 rounded-lg bg-black/[0.05] dark:bg-white/[0.08] text-[10px] font-medium text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-1 hover:opacity-85 shrink-0"
         >
-          {copied ? <Check className="w-3 h-3 text-teal-500" /> : <Copy className="w-3 h-3" />}
+          {copied ? (
+            <Check className="w-3 h-3 text-teal-500 action-pop" />
+          ) : (
+            <Copy className="w-3 h-3" />
+          )}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
@@ -195,7 +199,7 @@ export const TripReceiptCard: React.FC<TripReceiptCardProps> = ({ receipt }) => 
           return (
             <div
               key={t.id}
-              className={`rounded-lg px-2 py-1.5 ${
+              className={`card-interactive rounded-lg px-2 py-1.5 ${
                 isCurrent
                   ? 'bg-neutral-900 text-white dark:bg-white dark:text-black'
                   : 'bg-black/[0.04] dark:bg-white/[0.05] text-neutral-700 dark:text-neutral-300'

@@ -78,6 +78,7 @@ export interface ChatMessage {
 export interface ChatSession {
   id: string;
   title: string;
+  titleLocked?: boolean;
   createdAt: number;
   updatedAt: number;
   messages: ChatMessage[];

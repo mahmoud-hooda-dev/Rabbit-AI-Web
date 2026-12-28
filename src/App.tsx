@@ -18,12 +18,14 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Settings as SettingsIcon,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Square,
   Sun,
   Volume2,
@@ -87,6 +89,7 @@ import {
   deleteChatFromFirestore,
   formatFirebaseAuthError,
   loadUserChatsFromFirestore,
+  renameChatInFirestore,
   signInWithAppleAccount,
   signInWithGoogleAccount,
   signOutGoogleAccount,
@@ -670,6 +673,9 @@ export default function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [sendRippleTick, setSendRippleTick] = useState(0);
+  const [autoNamingSessionId, setAutoNamingSessionId] = useState<string | null>(null);
+  const [editingSplitSessionId, setEditingSplitSessionId] = useState<string | null>(null);
+  const [splitDraftTitle, setSplitDraftTitle] = useState('');
 
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
@@ -843,21 +849,33 @@ export default function App() {
       userMessageText: string,
       assistantMessageText: string,
       sessionCreatedAt: number,
-      allMessages: ChatMessage[]
+      allMessages: ChatMessage[],
+      options?: { force?: boolean }
     ) => {
+      const force = Boolean(options?.force);
       try {
+        if (force) setAutoNamingSessionId(targetSessionId);
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
         };
         if (!hasServerKey && fallbackApiKey.trim()) {
           headers['x-gemini-api-key'] = fallbackApiKey.trim();
         }
+        const transcriptMessages = allMessages
+          .filter((m) => !m.isError && (m.content || '').trim().length > 0)
+          .slice(-6)
+          .map((m) => ({
+            role: m.role,
+            content: m.content.slice(0, 320),
+          }));
+
         const res = await fetch('/api/title', {
           method: 'POST',
           headers,
           body: JSON.stringify({
             userMessage: userMessageText,
             assistantMessage: assistantMessageText.slice(0, 600),
+            messages: transcriptMessages,
             languageName: activeLanguageOption.englishName,
           }),
         });
@@ -866,25 +884,77 @@ export default function App() {
         const aiTitle = data.title?.trim();
         if (!aiTitle) return;
 
+        let didUpdate = false;
         setSessions((prev) =>
-          prev.map((s) =>
-            s.id === targetSessionId ? { ...s, title: aiTitle } : s
-          )
+          prev.map((s) => {
+            if (s.id !== targetSessionId) return s;
+            // Respect manual user renames unless user explicitly requested AI re-naming
+            if (s.titleLocked && !force) return s;
+            didUpdate = true;
+            return {
+              ...s,
+              title: aiTitle,
+              titleLocked: force ? false : s.titleLocked,
+              updatedAt: Date.now(),
+            };
+          })
         );
-        if (authUser) {
-          syncChatSessionToFirestore(authUser.uid, {
-            id: targetSessionId,
-            title: aiTitle,
-            createdAt: sessionCreatedAt,
-            updatedAt: Date.now(),
-            messages: allMessages,
-          }).catch(() => {});
+        if (authUser && didUpdate) {
+          renameChatInFirestore(authUser.uid, targetSessionId, aiTitle).catch(() => {
+            syncChatSessionToFirestore(authUser.uid, {
+              id: targetSessionId,
+              title: aiTitle,
+              createdAt: sessionCreatedAt,
+              updatedAt: Date.now(),
+              messages: allMessages,
+            }).catch(() => {});
+          });
         }
       } catch {
         // Keep the initial short prompt title silently if offline or unavailable
+      } finally {
+        if (force) {
+          setAutoNamingSessionId((curr) => (curr === targetSessionId ? null : curr));
+        }
       }
     },
     [hasServerKey, fallbackApiKey, activeLanguageOption.englishName, authUser]
+  );
+
+  const handleRenameSession = useCallback(
+    (id: string, rawNewTitle: string) => {
+      const cleaned = rawNewTitle.trim().slice(0, 80);
+      if (!cleaned) return;
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === id
+            ? { ...s, title: cleaned, titleLocked: true, updatedAt: Date.now() }
+            : s
+        )
+      );
+      if (authUser) {
+        renameChatInFirestore(authUser.uid, id, cleaned).catch(() => {});
+      }
+    },
+    [authUser]
+  );
+
+  const handleAutoTitleSession = useCallback(
+    (id: string) => {
+      const target = sessions.find((s) => s.id === id);
+      if (!target || target.messages.length === 0) return;
+      const firstUser = target.messages.find((m) => m.role === 'user')?.content || '';
+      const firstAssistant = target.messages.find((m) => m.role === 'assistant' && !m.isError)?.content || '';
+      void generateSmartChatTitle(
+        target.id,
+        firstUser,
+        firstAssistant,
+        target.createdAt,
+        target.messages,
+        { force: true }
+      );
+    },
+    [sessions, generateSmartChatTitle]
   );
 
   const sendMessage = useCallback(
@@ -1104,6 +1174,15 @@ export default function App() {
               console.warn('Firestore chat sync skipped:', err)
             );
           }
+          if (isFirstTurn) {
+            void generateSmartChatTitle(
+              targetSessionId,
+              textToSend,
+              captionText,
+              activeSession.createdAt,
+              updatedMessages
+            );
+          }
           return;
         }
 
@@ -1119,7 +1198,7 @@ export default function App() {
                   {
                     role: 'system',
                     content:
-                      `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 3. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.${
+                      `You are Rabbit AI, created by Mahmoud and powered by ZynxOS 4. Answer directly, naturally, and concisely. Only introduce yourself when asked who you are or about your creator.${
                         activeLanguageOption.code !== 'en'
                           ? ` Respond naturally in ${activeLanguageOption.englishName} (${activeLanguageOption.code}) unless the user writes in another language.`
                           : ''
@@ -1232,7 +1311,7 @@ export default function App() {
                   console.warn('Firestore chat sync skipped:', err)
                 );
               }
-              if (isFirstTurn) {
+              if (isFirstTurn || (!activeSession.titleLocked && activeSession.title === 'New Chat')) {
                 void generateSmartChatTitle(
                   targetSessionId,
                   textToSend,
@@ -1385,8 +1464,8 @@ export default function App() {
           );
         }
 
-        // Automatically name the chat via AI after the first exchange
-        if (isFirstTurn) {
+        // Automatically name the chat via AI after the first exchange (or if still unnamed)
+        if (isFirstTurn || (!activeSession.titleLocked && activeSession.title === 'New Chat')) {
           void generateSmartChatTitle(
             targetSessionId,
             textToSend,
@@ -2004,7 +2083,11 @@ export default function App() {
                       )}
 
                       {msg.content ? (
-                        <MarkdownRenderer content={msg.content} animateReveal />
+                        <MarkdownRenderer
+                          content={msg.content}
+                          animateReveal
+                          isStreaming={isCurrentlyStreaming}
+                        />
                       ) : (
                         <div className="py-1 flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
                           <span className="inline-block w-20 h-2.5 rounded-full bg-neutral-300/70 dark:bg-white/10 water-ripple-overlay water-ripple-active" />
@@ -2268,25 +2351,123 @@ export default function App() {
           {t.recentChats}
         </div>
         <div className="space-y-0.5 max-h-[140px] overflow-y-auto">
-          {sessions.slice(0, 6).map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                stopAudioPlayback();
-                setActiveSessionId(s.id);
-                setActiveTab('chat');
-              }}
-              className={`spring-tap w-full min-h-[34px] px-2.5 py-1 rounded-xl text-left text-xs flex items-center gap-2 truncate ${
-                activeTab === 'chat' && s.id === activeSessionId
-                  ? 'bg-white/80 dark:bg-white/10 font-medium text-neutral-950 dark:text-white'
-                  : 'text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
-              <span className="truncate">{s.title}</span>
-            </button>
-          ))}
+          {sessions.slice(0, 6).map((s) => {
+            const isEditing = editingSplitSessionId === s.id;
+            const isAutoNaming = autoNamingSessionId === s.id;
+            const commitSplitRename = () => {
+              const cleaned = splitDraftTitle.trim().slice(0, 80);
+              setEditingSplitSessionId(null);
+              if (cleaned && cleaned !== (s.title || '').trim()) {
+                handleRenameSession(s.id, cleaned);
+              }
+            };
+            return (
+              <div
+                key={s.id}
+                className={`group flex items-center gap-0.5 rounded-xl transition-colors duration-200 ${
+                  (activeTab === 'chat' && s.id === activeSessionId) || isEditing
+                    ? 'bg-white/80 dark:bg-white/10 font-medium text-neutral-950 dark:text-white'
+                    : 'text-neutral-600 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                }`}
+              >
+                {isEditing ? (
+                  <div className="flex-1 flex items-center gap-1 px-1.5 py-1 min-w-0">
+                    <input
+                      type="text"
+                      value={splitDraftTitle}
+                      onChange={(e) => setSplitDraftTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitSplitRename();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setEditingSplitSessionId(null);
+                        }
+                      }}
+                      onBlur={commitSplitRename}
+                      maxLength={80}
+                      autoFocus
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label="Edit chat name"
+                      className="flex-1 min-w-0 h-[26px] px-2 rounded-lg bg-black/[0.06] dark:bg-white/[0.10] text-xs text-neutral-950 dark:text-white focus:outline-none focus:ring-1 focus:ring-teal-400/70"
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        commitSplitRename();
+                      }}
+                      aria-label="Save chat name"
+                      className="spring-tap w-6 h-6 flex items-center justify-center rounded-md text-teal-600 dark:text-teal-400 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                    >
+                      <Check className="w-3 h-3" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        stopAudioPlayback();
+                        setActiveSessionId(s.id);
+                        setActiveTab('chat');
+                      }}
+                      onDoubleClick={() => {
+                        setEditingSplitSessionId(s.id);
+                        setSplitDraftTitle(s.title || 'New Chat');
+                      }}
+                      className="spring-tap flex-1 min-h-[34px] px-2.5 py-1 text-left text-xs flex items-center gap-2 min-w-0"
+                      title={`${s.title} (double-click to rename)`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      <span className="truncate">{s.title}</span>
+                    </button>
+                    <div
+                      className={`flex items-center pr-1 shrink-0 transition-opacity duration-150 ${
+                        isAutoNaming
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100'
+                      }`}
+                    >
+                      {s.messages.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isAutoNaming}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAutoTitleSession(s.id);
+                          }}
+                          title="Auto-name with AI"
+                          aria-label={`Auto-name ${s.title} with AI`}
+                          className="spring-tap w-6 h-6 flex items-center justify-center rounded-md text-teal-600 dark:text-teal-400 hover:bg-black/5 dark:hover:bg-white/10"
+                        >
+                          {isAutoNaming ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setEditingSplitSessionId(s.id);
+                          setSplitDraftTitle(s.title || 'New Chat');
+                        }}
+                        title="Rename chat"
+                        aria-label={`Rename ${s.title}`}
+                        className="spring-tap w-6 h-6 flex items-center justify-center rounded-md hover:bg-black/5 dark:hover:bg-white/10"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -2346,7 +2527,7 @@ export default function App() {
           <span className="truncate">Rabbit AI News &amp; APK Portal</span>
         </a>
         <div className="flex items-center justify-between px-2.5 py-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-          <span>ZynxOS 3 · V1.0.0</span>
+          <span>ZynxOS 4 · V4.5.9</span>
           <button
             type="button"
             onClick={() =>
@@ -2405,6 +2586,9 @@ export default function App() {
               setActiveTab('chat');
             }}
             onNewChat={handleNewChat}
+            onRenameSession={handleRenameSession}
+            onAutoTitleSession={handleAutoTitleSession}
+            autoNamingSessionId={autoNamingSessionId}
             onDeleteSession={handleDeleteSession}
             onOpenSettings={openGeneralSettings}
             onOpenAboutTab={openAboutTab}
@@ -2439,6 +2623,9 @@ export default function App() {
               setActiveTab('chat');
             }}
             onNewChat={handleNewChat}
+            onRenameSession={handleRenameSession}
+            onAutoTitleSession={handleAutoTitleSession}
+            autoNamingSessionId={autoNamingSessionId}
             onDeleteSession={handleDeleteSession}
             onOpenSettings={openGeneralSettings}
             onOpenAboutTab={openAboutTab}
@@ -2485,7 +2672,7 @@ export default function App() {
               </button>
             )}
 
-            {/* Top-left Rabbit AI + ZynxOS 3 + optional | Owner Badge */}
+            {/* Top-left Rabbit AI + ZynxOS 4 + optional | Owner Badge */}
             {(!isDesktop || !desktopSidebarOpen) && (
               <BrandPerspectiveHeader
                 isThinking={isStreaming}
@@ -2529,7 +2716,7 @@ export default function App() {
                   title="Check for Updates"
                   aria-label="Check for Updates"
                   style={{ animationDelay: '45ms' }}
-                  className="spring-tap menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  className="spring-tap action-spin-hover menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
@@ -2539,7 +2726,7 @@ export default function App() {
                   title="New Chat"
                   aria-label="New Chat"
                   style={{ animationDelay: '90ms' }}
-                  className="spring-tap menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
+                  className="spring-tap icon-rotate-hover menu-bar-btn-in min-h-[38px] min-w-[38px] flex items-center justify-center rounded-full liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -2550,7 +2737,7 @@ export default function App() {
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
                   style={{ animationDelay: '20ms' }}
-                  className="spring-tap menu-bar-btn-in min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
+                  className="spring-tap action-spin-hover menu-bar-btn-in min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-medium text-neutral-900 dark:text-white flex items-center gap-1.5 hover:opacity-90 whitespace-nowrap"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">{t.checkForUpdates}</span>
@@ -2643,7 +2830,11 @@ export default function App() {
                   aria-label={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
                   className="spring-tap min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl liquid-glass text-neutral-800 dark:text-neutral-100 hover:opacity-85"
                 >
-                  {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+                  {isDark ? (
+                    <Sun key="theme-sun" className="w-3.5 h-3.5 theme-icon-swap" />
+                  ) : (
+                    <Moon key="theme-moon" className="w-3.5 h-3.5 theme-icon-swap" />
+                  )}
                 </button>
 
                 {/* Google & Apple Sign-In / Profile in Top Bar */}
@@ -2705,7 +2896,7 @@ export default function App() {
               backToChatLabel={t.backToChat}
             />
           ) : isSplitCluster ? (
-            <div className="w-full h-full flex gap-2 px-2 pb-2 min-h-0 overflow-hidden">
+            <div key="tab-chat-split" className="w-full h-full flex gap-2 px-2 pb-2 min-h-0 overflow-hidden tab-view-enter">
               <div className="flex-1 min-w-0 h-full min-h-0 rounded-2xl bg-white/30 dark:bg-[#131314]/45 overflow-hidden flex flex-col">
                 {chatWorkspace}
               </div>
@@ -2727,7 +2918,7 @@ export default function App() {
               </div>
             </div>
           ) : (
-            <div className="w-full h-full flex min-h-0 overflow-hidden">
+            <div key="tab-chat" className="w-full h-full flex min-h-0 overflow-hidden tab-view-enter">
               {chatWorkspace}
             </div>
           )}

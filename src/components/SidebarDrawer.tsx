@@ -1,17 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
+  Check,
   Download,
   Info,
+  Loader2,
   LogIn,
   LogOut,
   Map as MapIcon,
   MessageSquare,
   Newspaper,
   PanelLeftClose,
+  Pencil,
   Plus,
   Settings,
   Smartphone,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -29,6 +33,9 @@ interface SidebarDrawerProps {
   activeTab: 'chat' | 'map' | 'about';
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
+  onRenameSession: (id: string, newTitle: string) => void;
+  onAutoTitleSession?: (id: string) => void;
+  autoNamingSessionId?: string | null;
   onDeleteSession: (id: string) => void;
   onOpenSettings: () => void;
   onOpenAboutTab: () => void;
@@ -61,6 +68,9 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
   activeTab,
   onSelectSession,
   onNewChat,
+  onRenameSession,
+  onAutoTitleSession,
+  autoNamingSessionId = null,
   onDeleteSession,
   onOpenSettings,
   onOpenAboutTab,
@@ -80,6 +90,26 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
 }) => {
   const [mobileMounted, setMobileMounted] = useState(isOpen);
   const [mobileVisible, setMobileVisible] = useState(isOpen);
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
+
+  const beginRename = (session: ChatSession) => {
+    setEditingSessionId(session.id);
+    setDraftTitle(session.title || 'New Chat');
+  };
+
+  const commitRename = (session: ChatSession) => {
+    const cleaned = draftTitle.trim().slice(0, 80);
+    setEditingSessionId(null);
+    if (cleaned && cleaned !== (session.title || '').trim()) {
+      onRenameSession(session.id, cleaned);
+    }
+  };
+
+  const cancelRename = () => {
+    setEditingSessionId(null);
+    setDraftTitle('');
+  };
 
   useEffect(() => {
     if (!isMobileDrawer) return;
@@ -144,7 +174,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             onNewChat();
             if (isMobileDrawer) onClose();
           }}
-          className="spring-tap w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black font-medium text-xs flex items-center justify-between hover:opacity-92"
+          className="spring-tap icon-rotate-hover w-full min-h-[36px] px-3 py-1.5 rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black font-medium text-xs flex items-center justify-between hover:opacity-92"
         >
           <span className="flex items-center gap-1.5 min-w-0">
             <Plus className="w-3.5 h-3.5 shrink-0" />
@@ -164,7 +194,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
                 onOpenAuthModal();
                 if (isMobileDrawer) onClose();
               }}
-              className="flex items-center gap-2 min-w-0 text-left flex-1"
+              className="spring-tap flex items-center gap-2 min-w-0 text-left flex-1 rounded-lg"
             >
               {authUser.photoURL ? (
                 <img
@@ -230,40 +260,135 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             {t.noSavedChats}
           </div>
         ) : (
-          sessions.map((session) => {
+          sessions.map((session, idx) => {
             const isActive = activeTab === 'chat' && session.id === activeSessionId;
+            const isEditing = editingSessionId === session.id;
+            const isAutoNaming = autoNamingSessionId === session.id;
             return (
               <div
                 key={session.id}
-                className={`group flex items-center gap-1 rounded-xl transition-colors ${
-                  isActive
+                style={{ animationDelay: `${Math.min(idx, 10) * 28}ms` }}
+                className={`list-item-fade-in group flex items-center gap-0.5 rounded-xl transition-colors duration-200 ${
+                  isActive || isEditing
                     ? 'bg-white/85 dark:bg-white/[0.11] text-neutral-950 dark:text-white'
                     : 'text-neutral-700 dark:text-neutral-300 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                 }`}
               >
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSelectSession(session.id);
-                    if (isMobileDrawer) onClose();
-                  }}
-                  className="spring-tap flex-1 min-h-[36px] px-2.5 py-1.5 flex items-center gap-2 text-left min-w-0"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                  <span className="text-xs truncate">{session.title || 'New Chat'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteSession(session.id);
-                  }}
-                  title="Delete chat"
-                  aria-label={`Delete ${session.title}`}
-                  className="spring-tap min-h-[32px] min-w-[32px] flex items-center justify-center rounded-lg opacity-65 sm:opacity-0 sm:group-hover:opacity-100 hover:text-neutral-950 dark:hover:text-white"
-                >
-                  <Trash2 className="w-3 h-3" />
-                </button>
+                {isEditing ? (
+                  <div className="flex-1 flex items-center gap-1 px-1.5 py-1 min-w-0">
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      onChange={(e) => setDraftTitle(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitRename(session);
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          cancelRename();
+                        }
+                      }}
+                      onBlur={() => commitRename(session)}
+                      maxLength={80}
+                      autoFocus
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label="Edit chat name"
+                      className="flex-1 min-w-0 h-[28px] px-2 rounded-lg bg-black/[0.06] dark:bg-white/[0.10] text-xs text-neutral-950 dark:text-white focus:outline-none focus:ring-1 focus:ring-teal-400/70"
+                    />
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        commitRename(session);
+                      }}
+                      title="Save chat name"
+                      aria-label="Save chat name"
+                      className="spring-tap min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg text-teal-600 dark:text-teal-400 hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        cancelRename();
+                      }}
+                      title="Cancel rename"
+                      aria-label="Cancel rename"
+                      className="spring-tap min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg text-neutral-500 hover:text-neutral-950 dark:hover:text-white shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectSession(session.id);
+                        if (isMobileDrawer) onClose();
+                      }}
+                      onDoubleClick={() => beginRename(session)}
+                      className="spring-tap flex-1 min-h-[36px] px-2.5 py-1.5 flex items-center gap-2 text-left min-w-0"
+                      title={`${session.title || 'New Chat'} (double-click to rename)`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                      <span className="text-xs truncate">{session.title || 'New Chat'}</span>
+                    </button>
+                    <div
+                      className={`flex items-center pr-0.5 shrink-0 transition-opacity duration-150 ${
+                        isActive || isAutoNaming
+                          ? 'opacity-80 sm:opacity-70 sm:group-hover:opacity-100'
+                          : 'opacity-55 sm:opacity-0 sm:group-hover:opacity-100'
+                      }`}
+                    >
+                      {onAutoTitleSession && session.messages.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={isAutoNaming}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAutoTitleSession(session.id);
+                          }}
+                          title="Auto-name with AI"
+                          aria-label={`Auto-name ${session.title} with AI`}
+                          className="spring-tap min-h-[28px] min-w-[26px] flex items-center justify-center rounded-lg text-teal-600 dark:text-teal-400 hover:bg-black/5 dark:hover:bg-white/10 disabled:opacity-60"
+                        >
+                          {isAutoNaming ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3 h-3" />
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          beginRename(session);
+                        }}
+                        title="Rename chat"
+                        aria-label={`Rename ${session.title}`}
+                        className="spring-tap min-h-[28px] min-w-[26px] flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-950 dark:hover:text-white"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onDeleteSession(session.id);
+                        }}
+                        title="Delete chat"
+                        aria-label={`Delete ${session.title}`}
+                        className="spring-tap min-h-[28px] min-w-[26px] flex items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 hover:text-neutral-950 dark:hover:text-white"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             );
           })
@@ -280,7 +405,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
           onClick={() => {
             if (isMobileDrawer) onClose();
           }}
-          className="spring-tap w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-1 hover:bg-white/75 dark:hover:bg-white/[0.10] group"
+          className="spring-tap icon-nudge-hover w-full p-2 rounded-2xl liquid-glass water-ripple-overlay text-left flex items-center justify-between gap-2 mb-1 hover:bg-white/75 dark:hover:bg-white/[0.10] group"
         >
           <div className="flex items-center gap-2 min-w-0">
             <div className="w-7 h-7 rounded-xl bg-gradient-to-br from-teal-400/20 to-purple-500/25 flex items-center justify-center text-teal-600 dark:text-teal-300 shrink-0">
@@ -355,7 +480,7 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
             <span className="truncate">{t.aboutApp}</span>
           </span>
           <span className="text-[10px] font-mono-code text-neutral-400 dark:text-neutral-500 shrink-0">
-            V1.0.0
+            V4.5.9
           </span>
         </button>
 
@@ -394,8 +519,8 @@ export const SidebarDrawer: React.FC<SidebarDrawerProps> = ({
         )}
 
         <div className="pt-1.5 px-2.5 flex items-center justify-between text-[11px] text-neutral-500 dark:text-neutral-400">
-          <span className="truncate">ZynxOS 3 by Mahmoud</span>
-          <span className="font-mono-code text-[10px]">V1.0.0</span>
+          <span className="truncate">ZynxOS 4 by Mahmoud</span>
+          <span className="font-mono-code text-[10px]">V4.5.9</span>
         </div>
       </div>
       </div>
