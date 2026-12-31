@@ -16,6 +16,28 @@ export interface GroundingSource {
   title?: string;
 }
 
+export type ThinkingSourceId =
+  | 'rabbit'
+  | 'google'
+  | 'instagram'
+  | 'facebook'
+  | 'youtube'
+  | 'x'
+  | 'tiktok'
+  | 'linkedin'
+  | 'wikipedia'
+  | 'duckduckgo'
+  | 'reddit'
+  | 'stackoverflow'
+  | 'github'
+  | 'hackernews'
+  | 'calc';
+
+export interface ThinkingSource {
+  id: ThinkingSourceId;
+  name: string;
+}
+
 export interface GeneratedImageItem {
   url: string;
   fallbackUrl?: string;
@@ -70,6 +92,8 @@ export interface ChatMessage {
   generatedImages?: GeneratedImageItem[];
   sources?: GroundingSource[];
   receipt?: TripReceiptData;
+  thinkingMs?: number;
+  connectedSources?: ThinkingSource[];
   isError?: boolean;
   errorCode?: 'MODEL_NOT_FOUND' | 'GENERAL';
   failedModel?: string;

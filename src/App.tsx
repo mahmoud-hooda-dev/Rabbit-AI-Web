@@ -38,6 +38,7 @@ import type {
   ChatSession,
   GroundingSource,
   ThemePreference,
+  ThinkingSource,
   TripReceiptData,
 } from './types';
 import {
@@ -67,6 +68,7 @@ import {
   isClaimingToBeOwner,
   matchesOwnerSecretWord,
 } from './utils/ownerGuard';
+import { computeVerifiedCalculations } from './utils/calcEngine';
 import { BrandPerspectiveHeader, RabbitLogo } from './components/RabbitLogo';
 import { MarkdownRenderer } from './components/MarkdownRenderer';
 import { FloatingInputPill } from './components/FloatingInputPill';
@@ -77,6 +79,13 @@ import { RabbitLiveMap } from './components/RabbitLiveMap';
 import { TripReceiptCard } from './components/TripReceiptCard';
 import { WaterWaveBackground } from './components/WaterWaveBackground';
 import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
+import {
+  SourceBrandLogo,
+  ThinkingStatusPill,
+  ThoughtDurationBadge,
+  detectSourceFromUrl,
+  type LiveThinkingState,
+} from './components/ThinkingStatusPill';
 import {
   GoogleAuthModal,
   IOSInstallModal,
@@ -678,6 +687,9 @@ export default function App() {
   const [createImageMode, setCreateImageMode] = useState(false);
   const [creatingImageMsgId, setCreatingImageMsgId] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [thinkingState, setThinkingState] = useState<LiveThinkingState | null>(null);
+  const thinkingStartedAtRef = useRef<number>(0);
+  const connectedSourcesRef = useRef<ThinkingSource[]>([]);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [sendRippleTick, setSendRippleTick] = useState(0);
   const [autoNamingSessionId, setAutoNamingSessionId] = useState<string | null>(null);
@@ -1184,6 +1196,25 @@ export default function App() {
         setCreateImageMode(false);
       }
       setIsStreaming(true);
+      const startedAt = Date.now();
+      thinkingStartedAtRef.current = startedAt;
+      const preCalc = shouldGenerateImage ? null : computeVerifiedCalculations(textToSend);
+      const initialSources: ThinkingSource[] = preCalc
+        ? [{ id: 'calc', name: 'Calculator' }]
+        : [];
+      connectedSourcesRef.current = initialSources;
+      const isCarbonSelected = selectedModel === 'rabbit-4-carbon';
+      setThinkingState({
+        phase: preCalc
+          ? 'calculating'
+          : isCarbonSelected
+            ? 'ultra_thinking'
+            : 'working',
+        activeSource: preCalc ? { id: 'calc', name: 'Calculator' } : undefined,
+        connectedSources: initialSources,
+        startedAt,
+        isCarbon: isCarbonSelected,
+      });
       if (shouldGenerateImage) {
         setCreatingImageMsgId(assistantMsgId);
       }
@@ -1332,6 +1363,10 @@ export default function App() {
                         activeLanguageOption.code !== 'en'
                           ? ` Respond naturally in ${activeLanguageOption.englishName} (${activeLanguageOption.code}) unless the user writes in another language.`
                           : ''
+                      }${
+                        preCalc
+                          ? ` VERIFIED EXACT CALCULATION (use these exact figures verbatim, do NOT recompute mentally):\n${preCalc}`
+                          : ''
                       }`,
                   },
                   ...updatedMessages
@@ -1354,6 +1389,8 @@ export default function App() {
             if (!text) return false;
 
             finalAssistantText = text;
+            const fallbackElapsedMs = Math.max(0, Date.now() - thinkingStartedAtRef.current);
+            const fallbackConnected = [...connectedSourcesRef.current];
             setSessions((prev) =>
               prev.map((s) =>
                 s.id === targetSessionId
@@ -1361,7 +1398,16 @@ export default function App() {
                       ...s,
                       updatedAt: Date.now(),
                       messages: s.messages.map((m) =>
-                        m.id === assistantMsgId ? { ...m, content: finalAssistantText } : m
+                        m.id === assistantMsgId
+                          ? {
+                              ...m,
+                              content: finalAssistantText,
+                              thinkingMs: fallbackElapsedMs,
+                              ...(fallbackConnected.length > 0
+                                ? { connectedSources: fallbackConnected }
+                                : {}),
+                            }
+                          : m
                       ),
                     }
                   : s
@@ -1381,7 +1427,7 @@ export default function App() {
             safetyTimedOut = true;
             controller.abort();
           }
-        }, 25000);
+        }, selectedModel === 'rabbit-4-carbon' ? 65000 : 25000);
 
         const res = await fetch('/api/chat', {
           method: 'POST',
@@ -1427,6 +1473,10 @@ export default function App() {
                 {
                   ...assistantPlaceholder,
                   content: finalAssistantText,
+                  thinkingMs: Math.max(0, Date.now() - thinkingStartedAtRef.current),
+                  ...(connectedSourcesRef.current.length > 0
+                    ? { connectedSources: [...connectedSourcesRef.current] }
+                    : {}),
                   ...(receipt ? { receipt } : {}),
                 },
               ];
@@ -1494,13 +1544,43 @@ export default function App() {
             const evt = JSON.parse(jsonStr) as {
               type: string;
               text?: string;
-              sources?: GroundingSource[];
+              sources?: GroundingSource[] | ThinkingSource[];
+              connectedSources?: ThinkingSource[];
+              phase?:
+                | 'connecting'
+                | 'gathering'
+                | 'calculating'
+                | 'deep_searching'
+                | 'ultra_thinking'
+                | 'working';
+              source?: ThinkingSource;
+              isCarbon?: boolean;
               message?: string;
               code?: string;
               model?: string;
             };
 
-            if (evt.type === 'delta' && evt.text) {
+            if (evt.type === 'status' && evt.phase) {
+              const mergeList: ThinkingSource[] = [...connectedSourcesRef.current];
+              const pushUnique = (item?: ThinkingSource) => {
+                if (!item || !item.id || !item.name) return;
+                if (!mergeList.some((s) => s.id === item.id)) mergeList.push(item);
+              };
+              pushUnique(evt.source);
+              if (Array.isArray(evt.sources)) {
+                for (const s of evt.sources as ThinkingSource[]) {
+                  if (s && 'id' in s && 'name' in s) pushUnique(s);
+                }
+              }
+              connectedSourcesRef.current = mergeList;
+              setThinkingState({
+                phase: evt.phase,
+                activeSource: evt.source,
+                connectedSources: mergeList,
+                startedAt: thinkingStartedAtRef.current,
+                isCarbon: Boolean(evt.isCarbon || selectedModel === 'rabbit-4-carbon'),
+              });
+            } else if (evt.type === 'delta' && evt.text) {
               if (streamSafetyTimer) {
                 window.clearTimeout(streamSafetyTimer);
                 streamSafetyTimer = undefined;
@@ -1520,14 +1600,31 @@ export default function App() {
                 )
               );
             } else if (evt.type === 'sources' && Array.isArray(evt.sources)) {
-              collectedSources = evt.sources;
+              collectedSources = evt.sources as GroundingSource[];
+              if (Array.isArray(evt.connectedSources) && evt.connectedSources.length > 0) {
+                const mergeList: ThinkingSource[] = [...connectedSourcesRef.current];
+                for (const item of evt.connectedSources) {
+                  if (item?.id && item?.name && !mergeList.some((x) => x.id === item.id)) {
+                    mergeList.push(item);
+                  }
+                }
+                connectedSourcesRef.current = mergeList;
+              }
               setSessions((prev) =>
                 prev.map((s) =>
                   s.id === targetSessionId
                     ? {
                         ...s,
                         messages: s.messages.map((m) =>
-                          m.id === assistantMsgId ? { ...m, sources: collectedSources } : m
+                          m.id === assistantMsgId
+                            ? {
+                                ...m,
+                                sources: collectedSources,
+                                ...(connectedSourcesRef.current.length > 0
+                                  ? { connectedSources: [...connectedSourcesRef.current] }
+                                  : {}),
+                              }
+                            : m
                         ),
                       }
                     : s
@@ -1571,11 +1668,39 @@ export default function App() {
           );
         }
 
+        const totalThinkingMs = Math.max(0, Date.now() - thinkingStartedAtRef.current);
+        const finalConnectedSources = [...connectedSourcesRef.current];
+
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === assistantMsgId
+                      ? {
+                          ...m,
+                          thinkingMs: totalThinkingMs,
+                          ...(finalConnectedSources.length > 0
+                            ? { connectedSources: finalConnectedSources }
+                            : {}),
+                        }
+                      : m
+                  ),
+                }
+              : s
+          )
+        );
+
         const completedMessages: ChatMessage[] = [
           ...updatedMessages,
           {
             ...assistantPlaceholder,
             content: finalAssistantText,
+            thinkingMs: totalThinkingMs,
+            ...(finalConnectedSources.length > 0
+              ? { connectedSources: finalConnectedSources }
+              : {}),
             ...(collectedSources.length > 0 ? { sources: collectedSources } : {}),
             ...(receipt ? { receipt } : {}),
           },
@@ -1665,6 +1790,7 @@ export default function App() {
         }
         setIsStreaming(false);
         setCreatingImageMsgId(null);
+        setThinkingState(null);
         abortControllerRef.current = null;
       }
     },
@@ -1691,6 +1817,7 @@ export default function App() {
     abortControllerRef.current?.abort();
     setIsStreaming(false);
     setCreatingImageMsgId(null);
+    setThinkingState(null);
   };
 
   const handleRegenerateLast = async () => {
@@ -2220,11 +2347,18 @@ export default function App() {
                           isStreaming={isCurrentlyStreaming}
                         />
                       ) : (
-                        <div className="py-1 flex items-center gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-                          <span className="inline-block w-20 h-2.5 rounded-full bg-neutral-300/70 dark:bg-white/10 water-ripple-overlay water-ripple-active" />
-                          <span>
-                            {creatingImageMsgId === msg.id ? t.creatingImage : t.thinking}
-                          </span>
+                        <div className="py-1">
+                          <ThinkingStatusPill
+                            state={
+                              thinkingState ?? {
+                                phase: 'working',
+                                connectedSources: [],
+                                startedAt: msg.createdAt,
+                              }
+                            }
+                            isCreatingImage={creatingImageMsgId === msg.id}
+                            creatingImageLabel={t.creatingImage}
+                          />
                         </div>
                       )}
 
@@ -2244,8 +2378,9 @@ export default function App() {
                                 href={src.url}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="spring-tap inline-flex items-center gap-1 px-2 py-0.5 rounded-lg liquid-glass text-[11px] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white"
+                                className="spring-tap inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg liquid-glass text-[11px] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white"
                               >
+                                <SourceBrandLogo id={detectSourceFromUrl(src.url)} size={12} />
                                 <span className="truncate max-w-[180px]">
                                   {src.title || host}
                                 </span>
@@ -2315,6 +2450,13 @@ export default function App() {
                               <RotateCcw className="w-3 h-3" />
                               <span>{t.regenerate}</span>
                             </button>
+                          )}
+
+                          {typeof msg.thinkingMs === 'number' && msg.thinkingMs > 0 && (
+                            <ThoughtDurationBadge
+                              thinkingMs={msg.thinkingMs}
+                              connectedSources={msg.connectedSources}
+                            />
                           )}
                         </div>
                       )}

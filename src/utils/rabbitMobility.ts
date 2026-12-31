@@ -58,7 +58,8 @@ export const RABBIT_VEHICLE_SPECS: Record<RabbitTierId, RabbitVehicleSpecs> = {
 const CO2_KG_PER_KM_PETROL_CAR = 0.171;
 
 export function calculateScooterMinutes(distanceKm: number): number {
-  return Math.max(1, Math.ceil((Math.max(0, distanceKm) / SCOOTER_AVG_SPEED_KMH) * 60));
+  const exactMinutes = (Math.max(0, distanceKm) / SCOOTER_AVG_SPEED_KMH) * 60;
+  return Math.max(1, Math.ceil(Number(exactMinutes.toFixed(6))));
 }
 
 export function calculateScooterBattery(distanceKm: number): {
