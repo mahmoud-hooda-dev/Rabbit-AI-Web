@@ -79,6 +79,9 @@ import { RabbitLiveMap } from './components/RabbitLiveMap';
 import { TripReceiptCard } from './components/TripReceiptCard';
 import { WaterWaveBackground } from './components/WaterWaveBackground';
 import { StartupIntroOverlay, type IntroPhase } from './components/StartupIntroOverlay';
+import { NewYear2027Overlay } from './components/NewYear2027Overlay';
+import { Wrapped2026Overlay } from './components/Wrapped2026Overlay';
+import { buildWrapped2026Report } from './utils/wrapped2026';
 import {
   SourceBrandLogo,
   ThinkingStatusPill,
@@ -699,6 +702,33 @@ export default function App() {
   const [verifiedOwnerChatIds, setVerifiedOwnerChatIds] = useState<Record<string, boolean>>({});
   const [appClosed, setAppClosed] = useState(false);
   const closeAppTimerRef = useRef<number | null>(null);
+  const [showNewYear2027, setShowNewYear2027] = useState(false);
+  const [showWrapped2026, setShowWrapped2026] = useState(false);
+
+  const wrapped2026Report = useMemo(
+    () =>
+      buildWrapped2026Report(
+        sessions,
+        getModelDisplayName(selectedModel),
+        authUser?.displayName,
+      ),
+    [sessions, selectedModel, authUser?.displayName],
+  );
+
+  // Auto-open the 2027 New Year Celebration once per browser session after intro settles
+  useEffect(() => {
+    if (introPhase !== 'idle' || appClosed) return;
+    try {
+      if (window.sessionStorage.getItem('rabbit_2027_seen')) return;
+      window.sessionStorage.setItem('rabbit_2027_seen', '1');
+    } catch {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setShowNewYear2027(true);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [introPhase, appClosed]);
 
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
@@ -2985,6 +3015,19 @@ export default function App() {
                 )}
                 <button
                   type="button"
+                  onClick={() => setShowNewYear2027(true)}
+                  title="Happy New Year 2027"
+                  aria-label="Open 2027 celebration"
+                  style={{ animationDelay: '25ms' }}
+                  className="spring-tap menu-bar-btn-in ny2027-btn-shimmer min-h-[38px] px-2.5 flex items-center justify-center gap-1 rounded-full liquid-glass hover:opacity-95"
+                >
+                  <Sparkles className="w-3 h-3 text-amber-500 dark:text-amber-300 shrink-0" />
+                  <span className="ny2027-btn-text font-display text-[11px] font-bold tracking-tight">
+                    2027
+                  </span>
+                </button>
+                <button
+                  type="button"
                   onClick={() => setUpdateModalOpen(true)}
                   title="Check for Updates"
                   aria-label="Check for Updates"
@@ -3006,6 +3049,30 @@ export default function App() {
               </div>
             ) : (
               <>
+                <button
+                  type="button"
+                  onClick={() => setShowWrapped2026(true)}
+                  title="Your 2026 Wrapped"
+                  aria-label="Open 2026 Wrapped"
+                  style={{ animationDelay: '5ms' }}
+                  className="spring-tap menu-bar-btn-in min-h-[36px] px-3 rounded-xl liquid-glass border border-white/15 text-[11px] font-semibold flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap text-neutral-900 dark:text-white"
+                >
+                  <span className="w-2 h-2 rounded-full bg-gradient-to-tr from-sky-400 via-rose-400 to-amber-300 shrink-0" />
+                  <span className="font-display tracking-tight">Wrapped ’26</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowNewYear2027(true)}
+                  title="Happy New Year 2027"
+                  aria-label="Open 2027 celebration"
+                  style={{ animationDelay: '10ms' }}
+                  className="spring-tap menu-bar-btn-in ny2027-btn-shimmer min-h-[36px] px-3 rounded-xl liquid-glass text-[11px] font-semibold flex items-center gap-1.5 hover:opacity-95 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-500 dark:text-amber-300 shrink-0" />
+                  <span className="ny2027-btn-text font-display tracking-tight">2027</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setUpdateModalOpen(true)}
@@ -3275,6 +3342,25 @@ export default function App() {
         phase={introPhase}
         runKey={introRunKey}
         heroLogoRef={heroLogoRef}
+      />
+
+      <NewYear2027Overlay
+        isOpen={showNewYear2027}
+        onClose={() => setShowNewYear2027(false)}
+        onOpenWrapped={() => {
+          setShowNewYear2027(false);
+          setShowWrapped2026(true);
+        }}
+      />
+
+      <Wrapped2026Overlay
+        isOpen={showWrapped2026}
+        report={wrapped2026Report}
+        onClose={() => setShowWrapped2026(false)}
+        onOpen2027={() => {
+          setShowWrapped2026(false);
+          setShowNewYear2027(true);
+        }}
       />
 
       {appClosed && (

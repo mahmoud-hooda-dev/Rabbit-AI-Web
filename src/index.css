@@ -1014,6 +1014,254 @@
   animation: pressRippleFlash 0.32s ease-out;
 }
 
+/* 2027 New Year Celebration Overlay Animations */
+@keyframes ny2027BackdropIn {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes ny2027BackdropOut {
+  0% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.03);
+    filter: blur(6px);
+  }
+}
+
+@keyframes ny2027DigitRise {
+  0% {
+    opacity: 0;
+    transform: perspective(760px) translateY(34px) rotateX(-24deg) scale(0.86);
+    filter: blur(10px);
+  }
+  56% {
+    opacity: 1;
+    transform: perspective(760px) translateY(-4px) rotateX(4deg) scale(1.028);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(760px) translateY(0px) rotateX(0deg) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes ny2027ZFloat {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-5px) scale(1.025);
+  }
+}
+
+@keyframes ny2027HorizonFlare {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scaleX(0.18);
+  }
+  38% {
+    opacity: 0.78;
+    transform: translate(-50%, -50%) scaleX(1.05);
+  }
+  100% {
+    opacity: 0.24;
+    transform: translate(-50%, -50%) scaleX(1.18);
+  }
+}
+
+@keyframes ny2027PrismSheen {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes ny2027Shockwave {
+  0% {
+    opacity: 0.75;
+    transform: translate(-50%, -50%) scale(0.28);
+    border-width: 2px;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.65);
+    border-width: 0.5px;
+  }
+}
+
+@keyframes ny2027HaloPulse {
+  0%, 100% {
+    opacity: 0.58;
+    transform: scale(0.98);
+  }
+  50% {
+    opacity: 0.92;
+    transform: scale(1.08);
+  }
+}
+
+@keyframes ny2027RevealUp {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+
+@keyframes ny2027TapRipple {
+  0% {
+    opacity: 0.72;
+    transform: translate(-50%, -50%) scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.25);
+  }
+}
+
+@keyframes ny2027BtnShimmer {
+  0% {
+    background-position: -150% 0;
+  }
+  100% {
+    background-position: 250% 0;
+  }
+}
+
+.ny2027-backdrop-in {
+  animation: ny2027BackdropIn 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ny2027-backdrop-out {
+  animation: ny2027BackdropOut 0.36s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.ny2027-digit-rise {
+  transform-origin: center center;
+  backface-visibility: hidden;
+  will-change: transform, opacity, filter;
+  animation: ny2027DigitRise 0.88s cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.ny2027-z-float {
+  will-change: transform;
+  animation: ny2027ZFloat 4.6s ease-in-out infinite;
+}
+
+.ny2027-horizon-flare {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(96, 165, 250, 0.28) 20%,
+    rgba(251, 113, 133, 0.34) 42%,
+    rgba(253, 230, 138, 0.52) 52%,
+    rgba(52, 211, 153, 0.28) 74%,
+    transparent 100%
+  );
+  filter: blur(18px);
+  animation: ny2027HorizonFlare 1.85s cubic-bezier(0.16, 1, 0.3, 1) 0.18s both;
+}
+
+.ny2027-numeral-sheen {
+  background: linear-gradient(
+    112deg,
+    #f8fafc 0%,
+    #60a5fa 18%,
+    #fb7185 36%,
+    #fde68a 54%,
+    #ffffff 66%,
+    #34d399 84%,
+    #f8fafc 100%
+  );
+  background-size: 260% 260%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: ny2027PrismSheen 7s ease-in-out infinite;
+  filter: drop-shadow(0 0 26px rgba(253, 230, 138, 0.2))
+    drop-shadow(0 0 42px rgba(96, 165, 250, 0.16));
+}
+
+.ny2027-shockwave {
+  animation: ny2027Shockwave 1.25s cubic-bezier(0.16, 1, 0.3, 1) 0.35s both;
+}
+
+.ny2027-shockwave-delayed {
+  animation: ny2027Shockwave 1.45s cubic-bezier(0.16, 1, 0.3, 1) 0.52s both;
+}
+
+.ny2027-halo-pulse {
+  animation: ny2027HaloPulse 4.8s ease-in-out infinite;
+}
+
+.ny2027-reveal-up {
+  animation: ny2027RevealUp 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ny2027-tap-ripple {
+  animation: ny2027TapRipple 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.ny2027-btn-shimmer {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgba(253, 230, 138, 0.42);
+  box-shadow:
+    0 0 14px -4px rgba(251, 113, 133, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.ny2027-btn-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    transparent 18%,
+    rgba(96, 165, 250, 0.22) 38%,
+    rgba(253, 230, 138, 0.28) 54%,
+    rgba(52, 211, 153, 0.22) 68%,
+    transparent 85%
+  );
+  background-size: 220% 100%;
+  animation: ny2027BtnShimmer 3.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.ny2027-btn-text {
+  background: linear-gradient(90deg, #2563eb, #db2777, #d97706, #059669);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.dark .ny2027-btn-text {
+  background: linear-gradient(90deg, #93c5fd, #fda4af, #fde68a, #6ee7b7);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .water-ripple-active::after,
   .glass-text-reveal,
@@ -1046,7 +1294,33 @@
   .modal-backdrop-in,
   .theme-icon-swap,
   .image-loaded-reveal,
-  .list-item-fade-in {
+  .list-item-fade-in,
+  .ny2027-backdrop-in,
+  .ny2027-backdrop-out,
+  .ny2027-digit-rise,
+  .ny2027-z-float,
+  .ny2027-numeral-sheen,
+  .ny2027-halo-pulse,
+  .ny2027-reveal-up,
+  .ny2027-btn-shimmer::after {
+    animation: none !important;
+    filter: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .ny2027-horizon-flare,
+  .ny2027-shockwave,
+  .ny2027-shockwave-delayed,
+  .ny2027-tap-ripple {
+    display: none !important;
+  }
+  .wrapped-slide-forward,
+  .wrapped-slide-back,
+  .wrapped-card-pop,
+  .wrapped-bar-fill,
+  .wrapped-orb-drift,
+  .wrapped-badge-bounce,
+  .wrapped-poster-glow {
     animation: none !important;
     filter: none !important;
     transform: none !important;
@@ -1067,6 +1341,135 @@
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* 2026 Wrapped Story Player Animations */
+@keyframes wrappedSlideForward {
+  0% {
+    opacity: 0;
+    transform: translateX(46px) scale(0.94);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes wrappedSlideBack {
+  0% {
+    opacity: 0;
+    transform: translateX(-46px) scale(0.94);
+    filter: blur(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes wrappedCardPop {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.92);
+    filter: blur(6px);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-3px) scale(1.018);
+    filter: blur(0px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes wrappedBarGrow {
+  0% {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes wrappedOrbDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  33% {
+    transform: translate3d(26px, -18px, 0) scale(1.09);
+  }
+  66% {
+    transform: translate3d(-18px, 20px, 0) scale(0.95);
+  }
+}
+
+@keyframes wrappedBadgeBounce {
+  0% {
+    opacity: 0;
+    transform: scale(0.6) translateY(10px) rotate(-3deg);
+  }
+  62% {
+    opacity: 1;
+    transform: scale(1.07) translateY(-2px) rotate(1deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0) rotate(0deg);
+  }
+}
+
+@keyframes wrappedPosterGlow {
+  0%, 100% {
+    box-shadow:
+      0 28px 80px -20px rgba(0, 0, 0, 0.8),
+      0 0 42px -12px rgba(251, 113, 133, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 32px 92px -18px rgba(0, 0, 0, 0.85),
+      0 0 56px -10px rgba(96, 165, 250, 0.36),
+      inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+}
+
+.wrapped-slide-forward {
+  animation: wrappedSlideForward 0.56s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.wrapped-slide-back {
+  animation: wrappedSlideBack 0.56s cubic-bezier(0.22, 1.12, 0.36, 1) both;
+}
+
+.wrapped-card-pop {
+  opacity: 0;
+  animation: wrappedCardPop 0.62s cubic-bezier(0.22, 1.2, 0.36, 1) both;
+}
+
+.wrapped-bar-fill {
+  transform-origin: left center;
+  animation: wrappedBarGrow 0.95s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.wrapped-orb-drift {
+  animation: wrappedOrbDrift 11s ease-in-out infinite;
+}
+
+.wrapped-badge-bounce {
+  opacity: 0;
+  animation: wrappedBadgeBounce 0.55s cubic-bezier(0.22, 1.32, 0.36, 1) both;
+}
+
+.wrapped-poster-glow {
+  animation: wrappedPosterGlow 5.5s ease-in-out infinite;
 }
 
 /* MapLibre live GPS pulsing marker & destination pin */
